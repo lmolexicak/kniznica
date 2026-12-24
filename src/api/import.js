@@ -17,11 +17,13 @@ function extractPayload(body) {
   }
   if (!body || typeof body !== 'object') return null;
   const series = Array.isArray(body.series) ? body.series : [];
-  const books = Array.isArray(body.books)
-    ? body.books
-    : Array.isArray(body.items)
-      ? body.items
-      : null;
+  const books = Array.isArray(body.works)
+    ? body.works
+    : Array.isArray(body.books)
+      ? body.books
+      : Array.isArray(body.items)
+        ? body.items
+        : null;
   if (!books) return null;
   return { series, books };
 }
@@ -56,13 +58,18 @@ function findDbMatches(item, existingWorks) {
 export async function handleImportPreview(request, env) {
   const body = await parseJsonBody(request);
   const payload = extractPayload(body);
-  if (!payload) return err('Očakáva sa JSON s poľom "books" (alebo pole objektov).');
+  if (!payload) return err('Očakáva sa JSON s poľom "works" alebo "books" (prípadne pole objektov).');
 
   const worksRes = await env.DB.prepare(
     `SELECT w.*, s.name AS series_name
      FROM works w LEFT JOIN series s ON s.id = w.series_id`
   ).all();
   const existingWorks = await attachWorkRelations(env.DB, worksRes.results || []);
+
+  const seriesByKey = new Map();
+  for (const s of payload.series) {
+    if (s.key && s.name) seriesByKey.set(String(s.key).trim(), s.name);
+  }
 
   const seenInBatch = new Map();
   const previewItems = payload.books.map((raw, index) => {
@@ -85,9 +92,11 @@ export async function handleImportPreview(request, env) {
       recommendedAction = 'add_copy_batch';
     }
 
+    const resolvedSeriesName = raw.series_name || raw.series || (raw.series_key ? seriesByKey.get(String(raw.series_key).trim()) : null) || null;
+
     return {
       index,
-      data: raw,
+      data: resolvedSeriesName && !raw.series_name ? { ...raw, series_name: resolvedSeriesName } : raw,
       valid: Boolean(title),
       db_matches: dbMatches,
       batch_match_index: batchMatchIndex,
@@ -130,8 +139,8 @@ async function ensureSeriesByName(db, seriesCache, name, meta = {}) {
   return id;
 }
 
-async function insertCopyForWork(db, workId, raw) {
-  const c = raw.copy && typeof raw.copy === 'object' ? raw.copy : raw;
+async function insertSingleCopy(db, workId, c) {
+  if (!c || typeof c !== 'object') return false;
   const hasCopyData = c.status || c.edition_label || c.language || c.binding || c.condition || c.source || c.location || c.price_eur !== undefined;
   if (!hasCopyData) return false;
 
@@ -165,6 +174,19 @@ async function insertCopyForWork(db, workId, raw) {
   return true;
 }
 
+async function insertCopiesForWork(db, workId, raw) {
+  let count = 0;
+  if (Array.isArray(raw.copies)) {
+    for (const c of raw.copies) {
+      if (await insertSingleCopy(db, workId, c)) count++;
+    }
+    return count;
+  }
+  const single = raw.copy && typeof raw.copy === 'object' ? raw.copy : raw;
+  if (await insertSingleCopy(db, workId, single)) count++;
+  return count;
+}
+
 export async function handleImportCommit(request, env) {
   const body = await parseJsonBody(request);
   if (!body || !Array.isArray(body.items)) {
@@ -177,14 +199,16 @@ export async function handleImportCommit(request, env) {
     seriesCache.set(normalizeText(s.name), s.id);
   }
 
+  const seriesKeyToId = new Map();
   let createdSeries = 0;
   if (Array.isArray(body.series)) {
     for (const s of body.series) {
-      const key = normalizeText(s.name);
-      if (key && !seriesCache.has(key)) {
-        await ensureSeriesByName(env.DB, seriesCache, s.name, s);
-        createdSeries++;
-      }
+      const nameKey = normalizeText(s.name);
+      if (!nameKey) continue;
+      const existed = seriesCache.has(nameKey);
+      const id = await ensureSeriesByName(env.DB, seriesCache, s.name, s);
+      if (!existed && id) createdSeries++;
+      if (s.key && id) seriesKeyToId.set(String(s.key).trim(), id);
     }
   }
 
@@ -204,16 +228,16 @@ export async function handleImportCommit(request, env) {
     }
 
     if (action === 'add_copy' && entry.target_work_id) {
-      const added = await insertCopyForWork(env.DB, Number(entry.target_work_id), raw);
-      if (added) addedCopies++;
+      const added = await insertCopiesForWork(env.DB, Number(entry.target_work_id), raw);
+      if (added > 0) addedCopies += added;
       else skipped++;
       continue;
     }
 
     if (action === 'add_copy_batch' && entry.batch_match_index !== undefined && createdByIndex.has(entry.batch_match_index)) {
       const targetId = createdByIndex.get(entry.batch_match_index);
-      const added = await insertCopyForWork(env.DB, targetId, raw);
-      if (added) addedCopies++;
+      const added = await insertCopiesForWork(env.DB, targetId, raw);
+      if (added > 0) addedCopies += added;
       else skipped++;
       continue;
     }
@@ -225,6 +249,9 @@ export async function handleImportCommit(request, env) {
     }
 
     let seriesId = toNullableNumber(raw.series_id);
+    if (!seriesId && raw.series_key) {
+      seriesId = seriesKeyToId.get(String(raw.series_key).trim()) || null;
+    }
     const seriesName = raw.series_name || raw.series;
     if (!seriesId && seriesName) {
       const existed = seriesCache.has(normalizeText(seriesName));
@@ -257,8 +284,7 @@ export async function handleImportCommit(request, env) {
     createdByIndex.set(entry.index ?? idx, newWorkId);
     createdWorks++;
 
-    const added = await insertCopyForWork(env.DB, newWorkId, raw);
-    if (added) addedCopies++;
+    addedCopies += await insertCopiesForWork(env.DB, newWorkId, raw);
   }
 
   return json({

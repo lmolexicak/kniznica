@@ -45,7 +45,7 @@ export async function renderAddImportView(root) {
         <div class="row">
           <input id="import-file" type="file" accept=".json,application/json" style="width:auto;">
         </div>
-        <textarea id="import-json" rows="7" placeholder='{ "series": [...], "books": [ { "title": "...", "author": "...", "status": "owned" } ] }'></textarea>
+        <textarea id="import-json" rows="7" placeholder='{ "series": [...], "works": [ { "title": "...", "author": "...", "copies": [{ "status": "owned" }] } ] }'></textarea>
         <div class="row">
           <button id="btn-import-preview" class="btn btn-primary" type="button">Analyzovať duplicity (Náhľad)</button>
         </div>
@@ -176,6 +176,9 @@ export async function renderAddImportView(root) {
             <tbody>
               ${items.map((item, idx) => {
                 const d = item.data;
+                const copySummary = Array.isArray(d.copies)
+                  ? d.copies.map((c) => [c.edition_label, c.status].filter(Boolean).join(' ')).join(', ') || `${d.copies.length} ks`
+                  : [d.edition_label, d.status].filter(Boolean).join(' · ');
                 const matchText = item.db_matches.length
                   ? `⚠️ Zhoda v DB: <strong>${esc(item.db_matches[0].title)}</strong> (${item.db_matches[0].copies.length} ks)`
                   : item.batch_match_index !== null
@@ -186,7 +189,7 @@ export async function renderAddImportView(root) {
                     <td>${idx + 1}</td>
                     <td>
                       <strong>${esc(d.title || '—')}</strong>
-                      <div class="muted">${esc([d.author, d.edition_label, d.status].filter(Boolean).join(' · '))}</div>
+                      <div class="muted">${esc([d.author, d.series_name ? `${d.series_name}${d.series_label ? ` #${d.series_label}` : ''}` : '', copySummary].filter(Boolean).join(' · '))}</div>
                     </td>
                     <td>${matchText}</td>
                     <td>
