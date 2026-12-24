@@ -1,0 +1,22 @@
+name = "kniznica"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+routes = [
+  { pattern = "kniznica.olexicak.link", custom_domain = true }
+]
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/verejne", "/verejne/"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kniznica-db"
+database_id = "ed7fb1dc-d043-4795-82b9-65ccfe0e6e47"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "COVERS"
+bucket_name = "kniznica-covers"

@@ -1,0 +1,74 @@
+{
+  "series": [
+    {
+      "name": "Úžasná Plochozem",
+      "universe": "Discworld",
+      "default_author": "Terry Pratchett",
+      "total_planned": 41,
+      "owner_tags": "M,L"
+    },
+    {
+      "name": "Zaklínač",
+      "universe": "Zaklínač",
+      "default_author": "Andrzej Sapkowski",
+      "total_planned": 8,
+      "owner_tags": "M"
+    }
+  ],
+  "books": [
+    {
+      "title": "Farba mágie",
+      "original_title": "The Colour of Magic",
+      "author": "Terry Pratchett",
+      "series_name": "Úžasná Plochozem",
+      "series_order": 1,
+      "series_label": "1",
+      "owner_tags": "M,L",
+      "bazaar_price_note": "KB 4.50 € | Restorio 3.90 €",
+      "status": "owned",
+      "edition_label": "SK Talpress 2015",
+      "language": "SK",
+      "binding": "PB",
+      "condition": "výborná",
+      "source": "Knihobot",
+      "price_eur": 4.5,
+      "location": "Obývačka",
+      "private_note": "Prvé slovenské vydanie v poličke"
+    },
+    {
+      "title": "Farba mágie",
+      "original_title": "The Colour of Magic",
+      "author": "Terry Pratchett",
+      "series_name": "Úžasná Plochozem",
+      "series_order": 1,
+      "series_label": "1",
+      "owner_tags": "M",
+      "status": "vechsl",
+      "edition_label": "EN Corgi 1985",
+      "language": "EN",
+      "binding": "PB",
+      "condition": "dobrá",
+      "source": "Antikvariát",
+      "price_eur": 3.0,
+      "location": "Krabica",
+      "is_public_vechsl": 1,
+      "public_note": "Zachovalý anglický paperback, vymením za inú Plochozem"
+    },
+    {
+      "title": "Posledné želanie",
+      "original_title": "Ostatnie życzenie",
+      "author": "Andrzej Sapkowski",
+      "series_name": "Zaklínač",
+      "series_order": 1,
+      "series_label": "1",
+      "owner_tags": "M",
+      "bazaar_price_note": "Vinted 6.00 € | KB 5.80 €",
+      "status": "wishlist",
+      "edition_label": "SK Lindeni HB",
+      "language": "SK",
+      "binding": "HB",
+      "is_public_wishlist": 1,
+      "public_note": "Zháňam pevné vydanie v dobrom stave"
+    }
+  ]
+}

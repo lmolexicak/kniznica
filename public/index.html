@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="sk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Knižnica — Rodinná evidencia kníh</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.json">
+  <meta name="theme-color" content="#2f5d50">
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="/icon.svg" alt="">
+        <span>Knižnica</span>
+      </div>
+      <div class="topbar-actions">
+        <a href="/verejne" class="btn btn-sm" target="_blank" rel="noopener">Verejná stránka ↗</a>
+        <button id="theme-toggle" class="btn btn-sm btn-icon" type="button" title="Prepnúť režim">🌙</button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="nav-tabs" aria-label="Hlavná navigácia">
+    <div class="nav-tabs-inner">
+      <button class="nav-tab active" data-tab="library" type="button">Prehľad</button>
+      <button class="nav-tab" data-tab="series" type="button">Série</button>
+      <button class="nav-tab" data-tab="antikvariat" type="button">Antikvariát</button>
+      <button class="nav-tab" data-tab="vechsl" type="button">Vechsl &amp; Požičané</button>
+      <button class="nav-tab" data-tab="add" type="button">Pridať / Import</button>
+    </div>
+  </nav>
+
+  <main id="app" class="container"></main>
+
+  <div id="modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true">
+    <div id="modal-box" class="modal-box"></div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

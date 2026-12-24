@@ -1,0 +1,192 @@
+import {
+  buildNormalizedKey,
+  err,
+  json,
+  normalizeOwnerTags,
+  ownerTagMatches,
+  parseJsonBody,
+  toNullableNumber,
+  toNullableText,
+} from '../utils/normalize.js';
+import { attachWorkRelations } from './works.js';
+
+export async function handleListSeries(request, env) {
+  const url = new URL(request.url);
+  const owner = url.searchParams.get('owner');
+
+  const [seriesRes, worksRes, copiesRes] = await Promise.all([
+    env.DB.prepare('SELECT * FROM series ORDER BY universe ASC, name ASC').all(),
+    env.DB.prepare('SELECT id, series_id FROM works WHERE series_id IS NOT NULL').all(),
+    env.DB.prepare("SELECT DISTINCT work_id, status FROM copies WHERE status IN ('owned', 'ordered')").all(),
+  ]);
+
+  const ownedWorks = new Set();
+  const orderedWorks = new Set();
+  for (const c of copiesRes.results || []) {
+    if (c.status === 'owned') ownedWorks.add(c.work_id);
+    if (c.status === 'ordered') orderedWorks.add(c.work_id);
+  }
+
+  const worksBySeries = new Map();
+  for (const w of worksRes.results || []) {
+    if (!worksBySeries.has(w.series_id)) worksBySeries.set(w.series_id, []);
+    worksBySeries.get(w.series_id).push(w.id);
+  }
+
+  const series = (seriesRes.results || [])
+    .filter((s) => ownerTagMatches(s.owner_tags, owner))
+    .map((s) => {
+      const wIds = worksBySeries.get(s.id) || [];
+      const ownedCount = wIds.filter((id) => ownedWorks.has(id)).length;
+      const orderedCount = wIds.filter((id) => !ownedWorks.has(id) && orderedWorks.has(id)).length;
+      const totalWorks = Math.max(wIds.length, s.total_planned || 0);
+      return {
+        ...s,
+        works_count: wIds.length,
+        total_works: totalWorks,
+        owned_works: ownedCount,
+        ordered_works: orderedCount,
+        missing_works: Math.max(0, wIds.length - ownedCount),
+      };
+    });
+
+  return json({ series });
+}
+
+export async function handleGetSeries(id, env) {
+  const series = await env.DB.prepare('SELECT * FROM series WHERE id = ?').bind(id).first();
+  if (!series) return err('Séria neexistuje.', 404);
+
+  const worksRes = await env.DB.prepare(
+    `SELECT w.*, ? AS series_name
+     FROM works w
+     WHERE w.series_id = ?
+     ORDER BY (w.series_order IS NULL), w.series_order ASC, w.id ASC`
+  ).bind(series.name, id).all();
+
+  const works = await attachWorkRelations(env.DB, worksRes.results || []);
+  const ownedWorks = works.filter((w) => w.has_owned).length;
+
+  return json({
+    series: {
+      ...series,
+      works_count: works.length,
+      total_works: Math.max(works.length, series.total_planned || 0),
+      owned_works: ownedWorks,
+      missing_works: works.length - ownedWorks,
+    },
+    works,
+  });
+}
+
+export async function handleCreateSeries(request, env) {
+  const body = await parseJsonBody(request);
+  if (!body || !body.name || !String(body.name).trim()) {
+    return err('Názov série je povinný.');
+  }
+
+  const res = await env.DB.prepare(
+    `INSERT INTO series (name, universe, default_author, total_planned, owner_tags, notes)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).bind(
+    String(body.name).trim(),
+    toNullableText(body.universe),
+    toNullableText(body.default_author),
+    toNullableNumber(body.total_planned),
+    normalizeOwnerTags(body.owner_tags, 'M'),
+    toNullableText(body.notes)
+  ).run();
+
+  const created = await env.DB.prepare('SELECT * FROM series WHERE id = ?').bind(res.meta.last_row_id).first();
+  return json({ series: created }, 201);
+}
+
+export async function handleUpdateSeries(id, request, env) {
+  const existing = await env.DB.prepare('SELECT * FROM series WHERE id = ?').bind(id).first();
+  if (!existing) return err('Séria neexistuje.', 404);
+
+  const body = await parseJsonBody(request);
+  if (!body) return err('Neplatný JSON.');
+
+  const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+  if (!name) return err('Názov série nemôže byť prázdny.');
+
+  await env.DB.prepare(
+    `UPDATE series SET
+      name = ?, universe = ?, default_author = ?, total_planned = ?, owner_tags = ?, notes = ?
+     WHERE id = ?`
+  ).bind(
+    name,
+    body.universe !== undefined ? toNullableText(body.universe) : existing.universe,
+    body.default_author !== undefined ? toNullableText(body.default_author) : existing.default_author,
+    body.total_planned !== undefined ? toNullableNumber(body.total_planned) : existing.total_planned,
+    body.owner_tags !== undefined ? normalizeOwnerTags(body.owner_tags, existing.owner_tags) : existing.owner_tags,
+    body.notes !== undefined ? toNullableText(body.notes) : existing.notes,
+    id
+  ).run();
+
+  const updated = await env.DB.prepare('SELECT * FROM series WHERE id = ?').bind(id).first();
+  return json({ series: updated });
+}
+
+export async function handleDeleteSeries(id, env) {
+  const res = await env.DB.prepare('DELETE FROM series WHERE id = ?').bind(id).run();
+  if (!res.meta.changes) return err('Séria neexistuje.', 404);
+  return json({ deleted: true, id });
+}
+
+export async function handleGenerateSlots(id, request, env) {
+  const series = await env.DB.prepare('SELECT * FROM series WHERE id = ?').bind(id).first();
+  if (!series) return err('Séria neexistuje.', 404);
+
+  const body = await parseJsonBody(request);
+  const from = Math.floor(Number(body?.from ?? 1));
+  const to = Math.floor(Number(body?.to ?? 0));
+  const prefix = toNullableText(body?.prefix) || series.name;
+
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to < from) {
+    return err('Zadaj platný rozsah od..do.');
+  }
+  if (to - from > 300) {
+    return err('Maximálne 300 slotov naraz.');
+  }
+
+  const existingRes = await env.DB.prepare(
+    'SELECT series_order FROM works WHERE series_id = ? AND series_order IS NOT NULL'
+  ).bind(id).all();
+  const existingOrders = new Set((existingRes.results || []).map((r) => Number(r.series_order)));
+
+  const stmts = [];
+  let createdCount = 0;
+
+  for (let n = from; n <= to; n++) {
+    if (existingOrders.has(n)) continue;
+    const title = `${prefix} #${n}`;
+    stmts.push(
+      env.DB.prepare(
+        `INSERT INTO works (
+          series_id, series_order, series_label, title, author, owner_tags, normalized_key
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        id,
+        n,
+        String(n),
+        title,
+        series.default_author || null,
+        series.owner_tags || 'M',
+        buildNormalizedKey(title, series.default_author || '')
+      )
+    );
+    createdCount++;
+  }
+
+  if (stmts.length) {
+    await env.DB.batch(stmts);
+  }
+
+  if (!series.total_planned || to > series.total_planned) {
+    await env.DB.prepare('UPDATE series SET total_planned = ? WHERE id = ?').bind(to, id).run();
+  }
+
+  return json({ created: createdCount, skipped: (to - from + 1) - createdCount });
+}
