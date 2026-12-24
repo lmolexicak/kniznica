@@ -33,12 +33,6 @@ export default {
     const method = request.method.toUpperCase();
 
     try {
-      // Verejná stránka /verejne -> public/verejne.html
-      if (pathname === '/verejne' || pathname === '/verejne/') {
-        const assetUrl = new URL('/verejne.html', url.origin);
-        return env.ASSETS.fetch(new Request(assetUrl, request));
-      }
-
       // Verejné API bez autentifikácie
       if (pathname === '/api/public/showcase' && method === 'GET') {
         return handlePublicShowcase(env);
