@@ -33,12 +33,14 @@ export function renderOwnerDots(ownerTags) {
 }
 
 export function renderCopyBadge(c) {
-  const statusText = STATUS_LABELS[c.status] || c.status;
+  if (!c) return '';
+  const statusKey = c.status || 'owned';
+  const statusText = STATUS_LABELS[statusKey] || statusKey;
   const parts = [];
   if (c.edition_label) parts.push(c.edition_label);
   else if (c.language) parts.push(c.language);
-  if (c.status !== 'owned' || !parts.length) parts.push(statusText);
-  return `<span class="badge badge-${esc(c.status)}">${esc(parts.join(' · '))}</span>`;
+  if (statusKey !== 'owned' || !parts.length) parts.push(statusText);
+  return `<span class="badge badge-${esc(statusKey)}">${esc(parts.join(' · '))}</span>`;
 }
 
 export function buildBazaarLinks(title, author = '') {
@@ -93,4 +95,89 @@ export function debounce(fn, ms = 300) {
     clearTimeout(t);
     t = setTimeout(() => fn(...args), ms);
   };
+}
+
+const COVER_PALETTE = [
+  '#355348', // lesná zelená
+  '#6b3a42', // bordová
+  '#2f485e', // námornícka
+  '#7a5b32', // teplá okrová
+  '#464f59', // bridlicová
+  '#57415c', // tlmená slivková
+  '#54593c', // olivová
+  '#78493a', // terakota
+];
+
+function hashString(str) {
+  let h = 2166136261;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+export function coverAssetUrl(key) {
+  if (!key) return '';
+  return `/assets/covers/${String(key).split('/').map(encodeURIComponent).join('/')}`;
+}
+
+export function renderCover(work, { size = 'md', ghost = false } = {}) {
+  const classes = ['book-cover', `book-cover-${size}`];
+  if (ghost) classes.push('is-ghost');
+
+  if (work?.cover_r2_key) {
+    return `
+      <div class="${classes.join(' ')}">
+        <img src="${esc(coverAssetUrl(work.cover_r2_key))}" alt="" loading="lazy">
+      </div>
+    `;
+  }
+
+  const seed = work?.series_name || work?.author || work?.title || 'kniznica';
+  const bg = COVER_PALETTE[hashString(seed) % COVER_PALETTE.length];
+  classes.push('book-cover-fallback');
+
+  return `
+    <div class="${classes.join(' ')}" style="--cover-bg:${bg};">
+      <span class="book-cover-spine" aria-hidden="true"></span>
+      <span class="book-cover-title">${esc(work?.title || '')}</span>
+      ${work?.author ? `<span class="book-cover-author">${esc(work.author)}</span>` : ''}
+    </div>
+  `;
+}
+
+export async function resizeImageForUpload(file, maxWidth = 400, quality = 0.82) {
+  const bitmap = await new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Nepodarilo sa načítať obrázok.'));
+    };
+    img.src = url;
+  });
+
+  const scale = bitmap.width > maxWidth ? maxWidth / bitmap.width : 1;
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(bitmap, 0, 0, width, height);
+
+  const toBlob = (type) => new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+  let blob = await toBlob('image/webp');
+  if (!blob || blob.type !== 'image/webp') {
+    blob = await toBlob('image/jpeg');
+  }
+  if (!blob) throw new Error('Nepodarilo sa spracovať obrázok.');
+  return blob;
 }

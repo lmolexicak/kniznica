@@ -5,11 +5,36 @@ import { debounce, esc, renderCopyBadge, showToast } from '../utils.js';
 export async function renderAddImportView(root) {
   const { series } = await api.listSeries();
   let previewData = null;
+  let isAnalyzing = false;
+  let isImporting = false;
+  let pendingCoverUrl = null;
+  let activeStream = null;
+  let scanTimer = null;
+
+  const canScan = typeof window !== 'undefined'
+    && 'BarcodeDetector' in window
+    && Boolean(navigator.mediaDevices?.getUserMedia);
 
   root.innerHTML = `
     <div class="stack">
       <section class="card">
         <h2 style="margin:0 0 0.75rem;font-size:1.05rem;">Rýchle pridanie knihy</h2>
+
+        <div class="isbn-bar">
+          <label for="qa-isbn-lookup" style="margin:0;white-space:nowrap;">Načítať cez ISBN</label>
+          <input id="qa-isbn-lookup" type="text" inputmode="numeric" placeholder="Zadaj ISBN (10 alebo 13 znakov)">
+          <button id="btn-isbn-search" class="btn btn-sm btn-primary" type="button">Hľadať</button>
+          ${canScan ? `<button id="btn-isbn-scan" class="btn btn-sm" type="button">📷 Skenovať kód</button>` : ''}
+        </div>
+        <div id="isbn-scanner-box" class="scanner-box" style="display:none;">
+          <video id="isbn-scanner-video" autoplay playsinline muted></video>
+          <div class="row-between" style="margin-top:0.45rem;">
+            <span class="muted">Namier kameru na čiarový kód ISBN (EAN-13 / EAN-8)…</span>
+            <button id="btn-isbn-scan-stop" class="btn btn-sm" type="button">Zrušiť skenovanie</button>
+          </div>
+        </div>
+        <div id="isbn-cover-preview"></div>
+
         <form id="quick-add-form" class="stack">
           <div class="form-grid">
             <div><label>Názov knihy *</label><input id="qa-title" name="title" type="text" required placeholder="napr. Farba mágie"></div>
@@ -59,8 +84,47 @@ export async function renderAddImportView(root) {
   const titleEl = document.getElementById('qa-title');
   const origEl = document.getElementById('qa-orig');
   const authorEl = document.getElementById('qa-author');
+  const isbnInput = document.getElementById('qa-isbn-lookup');
+  const isbnSearchBtn = document.getElementById('btn-isbn-search');
+  const isbnCoverBox = document.getElementById('isbn-cover-preview');
+  const scannerBox = document.getElementById('isbn-scanner-box');
+  const scannerVideo = document.getElementById('isbn-scanner-video');
 
-  const checkDup = debounce(async () => {
+  function renderPendingCover() {
+    if (!pendingCoverUrl) {
+      isbnCoverBox.innerHTML = '';
+      return;
+    }
+    isbnCoverBox.innerHTML = `
+      <div class="isbn-preview">
+        <div class="book-cover book-cover-sm"><img src="${esc(pendingCoverUrl)}" alt=""></div>
+        <div class="stack" style="gap:0.25rem;">
+          <div style="font-size:0.85rem;font-weight:500;">Nájdená obálka z ISBN</div>
+          <div class="muted" style="font-size:0.78rem;">Pri uložení knihy sa automaticky uloží do knižnice.</div>
+          <div><button type="button" class="btn btn-sm" id="btn-clear-pending-cover">Nepoužiť obálku</button></div>
+        </div>
+      </div>
+    `;
+    document.getElementById('btn-clear-pending-cover').onclick = () => {
+      pendingCoverUrl = null;
+      renderPendingCover();
+    };
+  }
+
+  function stopScanner() {
+    if (scanTimer) {
+      clearInterval(scanTimer);
+      scanTimer = null;
+    }
+    if (activeStream) {
+      activeStream.getTracks().forEach((t) => t.stop());
+      activeStream = null;
+    }
+    if (scannerVideo) scannerVideo.srcObject = null;
+    if (scannerBox) scannerBox.style.display = 'none';
+  }
+
+  async function runDuplicateCheck() {
     const title = titleEl.value.trim();
     const orig = origEl.value.trim();
     if (title.length < 2 && orig.length < 2) {
@@ -93,16 +157,104 @@ export async function renderAddImportView(root) {
       dupBox.querySelectorAll('[data-attach-work]').forEach((btn) => {
         btn.onclick = async () => {
           const copyData = readCopyForm(form);
-          await api.createCopy({ work_id: Number(btn.dataset.attachWork), ...copyData });
+          const payload = { work_id: Number(btn.dataset.attachWork), ...copyData };
+          if (pendingCoverUrl) payload.cover_url = pendingCoverUrl;
+          await api.createCopy(payload);
           showToast('Exemplár pripojený k existujúcemu dielu');
           form.reset();
+          isbnInput.value = '';
+          pendingCoverUrl = null;
+          renderPendingCover();
           dupBox.innerHTML = '';
         };
       });
     } catch {
       // ignore transient check errors
     }
-  }, 350);
+  }
+
+  const checkDup = debounce(runDuplicateCheck, 350);
+
+  async function doIsbnLookup(raw) {
+    const val = String(raw || isbnInput.value || '').trim();
+    if (!val) {
+      showToast('Zadaj ISBN číslo');
+      return;
+    }
+    isbnSearchBtn.disabled = true;
+    isbnSearchBtn.textContent = 'Hľadám…';
+    try {
+      const data = await api.lookupIsbn(val);
+      if (!data.found) {
+        showToast('Kniha s týmto ISBN sa nenašla');
+        return;
+      }
+      if (data.title) titleEl.value = data.title;
+      if (data.author) authorEl.value = data.author;
+      const editionEl = form.querySelector('[name="edition_label"]');
+      const langEl = form.querySelector('[name="language"]');
+      const copyIsbnEl = form.querySelector('[name="isbn"]');
+      if (data.edition_label && editionEl) editionEl.value = data.edition_label;
+      if (data.language && langEl) langEl.value = data.language;
+      if (data.isbn && copyIsbnEl) copyIsbnEl.value = data.isbn;
+      pendingCoverUrl = data.cover_url || null;
+      renderPendingCover();
+      showToast('Údaje z ISBN načítané');
+      runDuplicateCheck();
+    } catch (e) {
+      showToast(e?.message || 'Chyba pri hľadaní ISBN');
+    } finally {
+      isbnSearchBtn.disabled = false;
+      isbnSearchBtn.textContent = 'Hľadať';
+    }
+  }
+
+  isbnSearchBtn.onclick = () => doIsbnLookup();
+  isbnInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      doIsbnLookup();
+    }
+  });
+
+  const scanBtn = document.getElementById('btn-isbn-scan');
+  if (scanBtn) {
+    document.getElementById('btn-isbn-scan-stop').onclick = stopScanner;
+    scanBtn.onclick = async () => {
+      if (activeStream) {
+        stopScanner();
+        return;
+      }
+      try {
+        const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8'] });
+        activeStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        scannerVideo.srcObject = activeStream;
+        scannerBox.style.display = 'block';
+        await scannerVideo.play();
+
+        scanTimer = setInterval(async () => {
+          if (!activeStream || scannerVideo.readyState < 2) return;
+          try {
+            const codes = await detector.detect(scannerVideo);
+            const match = codes.find((c) => c.rawValue && /^\d{8,13}$/.test(c.rawValue));
+            if (match) {
+              stopScanner();
+              isbnInput.value = match.rawValue;
+              doIsbnLookup(match.rawValue);
+            }
+          } catch {
+            // ignore frame decode errors
+          }
+        }, 250);
+      } catch (e) {
+        stopScanner();
+        showToast(e?.message || 'Nepodarilo sa spustiť kameru');
+      }
+    };
+  }
 
   titleEl.addEventListener('input', checkDup);
   origEl.addEventListener('input', checkDup);
@@ -110,6 +262,7 @@ export async function renderAddImportView(root) {
 
   form.onsubmit = async (e) => {
     e.preventDefault();
+    stopScanner();
     const fd = new FormData(form);
     const workData = {
       title: fd.get('title'),
@@ -120,26 +273,33 @@ export async function renderAddImportView(root) {
       series_label: fd.get('series_label'),
       owner_tags: fd.get('owner_tags') || 'M',
       bazaar_price_note: fd.get('bazaar_price_note'),
+      cover_url: pendingCoverUrl,
       copy: readCopyForm(form),
     };
     await api.createWork(workData);
     showToast('Kniha pridaná do knižnice');
     form.reset();
+    isbnInput.value = '';
+    pendingCoverUrl = null;
+    renderPendingCover();
     dupBox.innerHTML = '';
   };
 
   // JSON Import
   const fileInput = document.getElementById('import-file');
   const jsonArea = document.getElementById('import-json');
+  const previewBtn = document.getElementById('btn-import-preview');
   const previewBox = document.getElementById('import-preview-box');
 
   fileInput.onchange = async () => {
+    if (isImporting || isAnalyzing) return;
     const file = fileInput.files?.[0];
     if (!file) return;
     jsonArea.value = await file.text();
   };
 
-  document.getElementById('btn-import-preview').onclick = async () => {
+  previewBtn.onclick = async () => {
+    if (isAnalyzing || isImporting) return;
     let parsed;
     try {
       parsed = JSON.parse(jsonArea.value);
@@ -147,11 +307,25 @@ export async function renderAddImportView(root) {
       showToast('Neplatný JSON formát');
       return;
     }
+
+    isAnalyzing = true;
+    previewBtn.disabled = true;
+    previewBtn.textContent = 'Analyzujem... prosím čakaj';
+    fileInput.disabled = true;
+
     try {
+      previewBox.innerHTML = '';
       previewData = await api.importPreview(parsed);
       renderPreview();
     } catch (e) {
-      showToast(e.message);
+      const errMsg = e?.message || 'Chyba pri analýze importu';
+      previewBox.innerHTML = `<div class="error-banner">Chyba pri analýze: ${esc(errMsg)}</div>`;
+      showToast(errMsg);
+    } finally {
+      isAnalyzing = false;
+      previewBtn.disabled = false;
+      previewBtn.textContent = 'Analyzovať duplicity (Náhľad)';
+      fileInput.disabled = false;
     }
   };
 
@@ -206,27 +380,61 @@ export async function renderAddImportView(root) {
             </tbody>
           </table>
         </div>
+        <div id="import-error-box"></div>
         <div class="row">
           <button id="btn-import-commit" class="btn btn-primary" type="button">Potvrdiť a uložiť import</button>
         </div>
       </div>
     `;
 
-    document.getElementById('btn-import-commit').onclick = async () => {
-      const commitItems = previewData.items.map((item, idx) => {
-        const action = previewBox.querySelector(`[data-import-action="${idx}"]`).value;
-        return {
-          index: item.index,
-          action,
-          target_work_id: item.db_matches[0]?.id || null,
-          batch_match_index: item.batch_match_index,
-          data: item.data,
-        };
-      });
-      const res = await api.importCommit({ series: previewData.series, items: commitItems });
-      showToast(`Hotovo! Série: +${res.created_series}, Diela: +${res.created_works}, Exempláre: +${res.added_copies}, Preskočené: ${res.skipped}`);
-      previewBox.innerHTML = '';
-      previewData = null;
+    const commitBtn = document.getElementById('btn-import-commit');
+    commitBtn.onclick = async () => {
+      if (isImporting || isAnalyzing || !previewData) return;
+      isImporting = true;
+
+      commitBtn.disabled = true;
+      commitBtn.textContent = 'Importujem... prosím čakaj';
+      previewBtn.disabled = true;
+      fileInput.disabled = true;
+
+      const errorBox = document.getElementById('import-error-box');
+      if (errorBox) errorBox.innerHTML = '';
+
+      let succeeded = false;
+      try {
+        const commitItems = previewData.items.map((item, idx) => {
+          const action = previewBox.querySelector(`[data-import-action="${idx}"]`).value;
+          return {
+            index: item.index,
+            action,
+            target_work_id: item.db_matches[0]?.id || null,
+            batch_match_index: item.batch_match_index,
+            data: item.data,
+          };
+        });
+        const res = await api.importCommit({ series: previewData.series, items: commitItems });
+        succeeded = true;
+        previewData = null;
+
+        const skippedPart = res.skipped ? `, preskočených ${res.skipped}` : '';
+        const summaryMsg = `Import dokončený: vytvorených ${res.created_series} sérií, ${res.created_works} diel, ${res.added_copies} exemplárov${skippedPart}.`;
+        previewBox.innerHTML = `<div class="success-banner">✓ ${esc(summaryMsg)}</div>`;
+        showToast('Import úspešne dokončený');
+      } catch (e) {
+        const errMsg = e?.message || 'Chyba pri ukladaní importu';
+        if (errorBox) {
+          errorBox.innerHTML = `<div class="error-banner">Chyba pri importe: ${esc(errMsg)}</div>`;
+        }
+        showToast(errMsg);
+      } finally {
+        isImporting = false;
+        previewBtn.disabled = false;
+        fileInput.disabled = false;
+        if (!succeeded && commitBtn) {
+          commitBtn.disabled = false;
+          commitBtn.textContent = 'Potvrdiť a uložiť import';
+        }
+      }
     };
   }
 }

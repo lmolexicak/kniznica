@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { openWorkModal } from '../modals.js';
-import { OWNERS, esc, renderCopyBadge, renderOwnerDots, showToast } from '../utils.js';
+import { OWNERS, coverAssetUrl, esc, renderCopyBadge, renderCover, renderOwnerDots, showToast } from '../utils.js';
 
 export function renderSeriesView(root, state) {
   let selectedSeriesId = null;
@@ -43,6 +43,7 @@ export function renderSeriesView(root, state) {
             ${items.map((s) => {
               const total = s.total_works || 0;
               const pct = total ? Math.round((s.owned_works / total) * 100) : 0;
+              const previews = Array.isArray(s.preview_covers) ? s.preview_covers.slice(0, 4) : [];
               return `
                 <article class="work-card" data-series-id="${s.id}">
                   <div>
@@ -51,6 +52,11 @@ export function renderSeriesView(root, state) {
                       <div class="row" style="gap:0.2rem;">${renderOwnerDots(s.owner_tags)}</div>
                     </div>
                     ${s.default_author ? `<div class="work-meta">${esc(s.default_author)}</div>` : ''}
+                    ${previews.length ? `
+                      <div class="series-cover-strip">
+                        ${previews.map((key) => `<img src="${esc(coverAssetUrl(key))}" alt="" loading="lazy">`).join('')}
+                      </div>
+                    ` : ''}
                   </div>
                   <div>
                     <div class="row-between muted" style="font-size:0.8rem;">
@@ -138,21 +144,29 @@ export function renderSeriesView(root, state) {
             const label = w.series_label || (w.series_order !== null ? String(w.series_order) : '—');
             if (w.has_owned) {
               return `
-                <article class="work-card" data-work-id="${w.id}">
-                  <div>
-                    <div class="slot-num">Diel #${esc(label)}</div>
-                    <div class="work-title">${esc(w.title)}</div>
+                <article class="work-card work-card-with-cover" data-work-id="${w.id}">
+                  ${renderCover(w, { size: 'sm' })}
+                  <div class="work-card-body">
+                    <div>
+                      <div class="slot-num">Diel #${esc(label)}</div>
+                      <div class="work-title">${esc(w.title)}</div>
+                    </div>
+                    <div class="badges">${w.copies.map(renderCopyBadge).join('')}</div>
                   </div>
-                  <div class="badges">${w.copies.map(renderCopyBadge).join('')}</div>
                 </article>
               `;
             }
             return `
               <article class="ghost-card">
-                <div style="cursor:pointer;" data-work-id="${w.id}">
-                  <div class="slot-num">Chýba · #${esc(label)}</div>
-                  <div class="work-title">${esc(w.title)}</div>
-                  ${w.copies.length ? `<div class="badges">${w.copies.map(renderCopyBadge).join('')}</div>` : ''}
+                <div class="work-card-with-cover" style="cursor:pointer;" data-work-id="${w.id}">
+                  ${renderCover(w, { size: 'sm', ghost: true })}
+                  <div class="work-card-body">
+                    <div>
+                      <div class="slot-num">Chýba · #${esc(label)}</div>
+                      <div class="work-title">${esc(w.title)}</div>
+                      ${w.copies.length ? `<div class="badges">${w.copies.map(renderCopyBadge).join('')}</div>` : ''}
+                    </div>
+                  </div>
                 </div>
                 <button class="btn btn-primary btn-sm" data-quick-own="${w.id}" type="button">+ Mám / Kúpil som</button>
               </article>

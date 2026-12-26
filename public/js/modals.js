@@ -1,5 +1,14 @@
 import { api } from './api.js';
-import { OWNERS, READING_LABELS, STATUS_LABELS, esc, renderCopyBadge, showToast } from './utils.js';
+import {
+  OWNERS,
+  READING_LABELS,
+  STATUS_LABELS,
+  esc,
+  renderCopyBadge,
+  renderCover,
+  resizeImageForUpload,
+  showToast,
+} from './utils.js';
 
 const backdrop = () => document.getElementById('modal-backdrop');
 const box = () => document.getElementById('modal-box');
@@ -34,6 +43,20 @@ function renderWorkModal(work, seriesList, onChanged) {
     </div>
 
     <div class="stack">
+      <div class="modal-cover-section">
+        ${renderCover(work, { size: 'lg' })}
+        <div class="stack" style="flex:1;gap:0.45rem;">
+          <div class="form-section-title" style="margin:0;">Obálka</div>
+          <div class="row">
+            <button type="button" class="btn btn-sm" id="modal-cover-auto">Nájsť automaticky</button>
+            <button type="button" class="btn btn-sm" id="modal-cover-upload-btn">Odfotiť / Nahrať fotku</button>
+            <input type="file" id="modal-cover-file" accept="image/*" style="display:none;">
+            ${work.cover_r2_key ? `<button type="button" class="btn btn-sm btn-danger" id="modal-cover-delete">Odstrániť</button>` : ''}
+          </div>
+          <div class="muted" style="font-size:0.78rem;">Fotka sa automaticky zmenší na max. 400 px šírku pred nahratím.</div>
+        </div>
+      </div>
+
       <div>
         <div class="muted" style="margin-bottom:0.35rem;">Čitateľský pokrok (klikni pre prepnutie):</div>
         <div class="reading-pills">
@@ -53,7 +76,7 @@ function renderWorkModal(work, seriesList, onChanged) {
             <div class="row-between">
               <div class="row">
                 ${renderCopyBadge(c)}
-                <span class="muted">${esc([c.language, c.binding, c.condition, c.location].filter(Boolean).join(' · '))}</span>
+                <span class="muted">${esc([c.language, c.binding, c.condition, c.location, c.isbn ? `ISBN ${c.isbn}` : ''].filter(Boolean).join(' · '))}</span>
               </div>
               <div class="row">
                 ${c.price_eur !== null && c.price_eur !== undefined ? `<span class="muted">${c.price_eur} €</span>` : ''}
@@ -106,6 +129,68 @@ function renderWorkModal(work, seriesList, onChanged) {
   `;
 
   document.getElementById('modal-close-btn').onclick = closeModal;
+
+  const autoCoverBtn = document.getElementById('modal-cover-auto');
+  autoCoverBtn.onclick = async () => {
+    autoCoverBtn.disabled = true;
+    autoCoverBtn.textContent = 'Hľadám…';
+    try {
+      const res = await api.autoCover(work.id);
+      if (res.found) {
+        showToast('Obálka nájdená a uložená');
+        openWorkModal(work.id, onChanged);
+        onChanged?.();
+      } else {
+        showToast(res.message || 'Obálka sa nenašla');
+        autoCoverBtn.disabled = false;
+        autoCoverBtn.textContent = 'Nájsť automaticky';
+      }
+    } catch (e) {
+      showToast(e?.message || 'Chyba pri hľadaní obálky');
+      autoCoverBtn.disabled = false;
+      autoCoverBtn.textContent = 'Nájsť automaticky';
+    }
+  };
+
+  const uploadCoverBtn = document.getElementById('modal-cover-upload-btn');
+  const uploadCoverFile = document.getElementById('modal-cover-file');
+  uploadCoverBtn.onclick = () => uploadCoverFile.click();
+  uploadCoverFile.onchange = async () => {
+    const file = uploadCoverFile.files?.[0];
+    if (!file) return;
+    uploadCoverBtn.disabled = true;
+    uploadCoverBtn.textContent = 'Nahrávam…';
+    try {
+      const blob = await resizeImageForUpload(file, 400, 0.82);
+      await api.uploadCover(work.id, blob);
+      showToast('Obálka nahratá');
+      openWorkModal(work.id, onChanged);
+      onChanged?.();
+    } catch (e) {
+      showToast(e?.message || 'Chyba pri nahrávaní obálky');
+      uploadCoverBtn.disabled = false;
+      uploadCoverBtn.textContent = 'Odfotiť / Nahrať fotku';
+    } finally {
+      uploadCoverFile.value = '';
+    }
+  };
+
+  const deleteCoverBtn = document.getElementById('modal-cover-delete');
+  if (deleteCoverBtn) {
+    deleteCoverBtn.onclick = async () => {
+      if (!confirm('Odstrániť obálku tejto knihy?')) return;
+      deleteCoverBtn.disabled = true;
+      try {
+        await api.deleteCover(work.id);
+        showToast('Obálka odstránená');
+        openWorkModal(work.id, onChanged);
+        onChanged?.();
+      } catch (e) {
+        showToast(e?.message || 'Chyba pri odstraňovaní obálky');
+        deleteCoverBtn.disabled = false;
+      }
+    };
+  }
 
   box().querySelectorAll('.reading-pill').forEach((btn) => {
     btn.onclick = async () => {
@@ -202,6 +287,7 @@ export function copyFormFields(c = {}) {
       <div><label>Cena (€)</label><input name="price_eur" type="number" step="0.01" value="${esc(c.price_eur ?? '')}"></div>
       <div><label>Poloha</label><input name="location" type="text" placeholder="Obývačka, Spálňa, Brian, Tia" value="${esc(c.location || '')}"></div>
       <div><label>Požičané komu</label><input name="lent_to" type="text" value="${esc(c.lent_to || '')}"></div>
+      <div><label>ISBN</label><input name="isbn" type="text" inputmode="numeric" placeholder="978…" value="${esc(c.isbn || '')}"></div>
     </div>
     <div class="row">
       <label class="toggle-label"><input type="checkbox" name="is_public_vechsl" ${c.is_public_vechsl ? 'checked' : ''}> Zobraziť verejne (Vechsl)</label>

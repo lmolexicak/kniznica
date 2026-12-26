@@ -55,5 +55,19 @@ export const api = {
   importPreview: (payload) => request('/api/import/preview', { method: 'POST', body: JSON.stringify(payload) }),
   importCommit: (payload) => request('/api/import/commit', { method: 'POST', body: JSON.stringify(payload) }),
 
+  lookupIsbn: (isbn) => request(`/api/isbn/${encodeURIComponent(isbn)}`),
+  autoCover: (workId) => request(`/api/works/${workId}/cover-auto`, { method: 'POST' }),
+  uploadCover: async (workId, blob) => {
+    const res = await fetch(`/api/works/${workId}/cover-upload`, {
+      method: 'POST',
+      headers: { 'content-type': blob.type || 'image/webp' },
+      body: blob,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  },
+  deleteCover: (workId) => request(`/api/works/${workId}/cover`, { method: 'DELETE' }),
+
   getPublicShowcase: () => request('/api/public/showcase'),
 };

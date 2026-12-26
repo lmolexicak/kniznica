@@ -8,12 +8,13 @@ import {
   toNullableNumber,
   toNullableText,
 } from '../utils/normalize.js';
+import { saveCoverFromUrl } from './covers.js';
 
 export async function handleCreateCopy(request, env) {
   const body = await parseJsonBody(request);
   if (!body || !body.work_id) return err('work_id je povinné.');
 
-  const work = await env.DB.prepare('SELECT id FROM works WHERE id = ?').bind(Number(body.work_id)).first();
+  const work = await env.DB.prepare('SELECT id, cover_r2_key FROM works WHERE id = ?').bind(Number(body.work_id)).first();
   if (!work) return err('Cieľové dielo neexistuje.', 404);
 
   const status = VALID_STATUSES.includes(body.status) ? body.status : 'owned';
@@ -25,9 +26,9 @@ export async function handleCreateCopy(request, env) {
   const res = await env.DB.prepare(
     `INSERT INTO copies (
       work_id, status, edition_label, language, binding, condition,
-      source, price_eur, location, lent_to,
+      source, price_eur, location, lent_to, isbn,
       is_public_vechsl, is_public_wishlist, public_note, private_note
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     Number(body.work_id),
     status,
@@ -39,11 +40,19 @@ export async function handleCreateCopy(request, env) {
     toNullableNumber(body.price_eur),
     toNullableText(body.location),
     toNullableText(body.lent_to),
+    toNullableText(body.isbn),
     isPublicVechsl,
     isPublicWishlist,
     toNullableText(body.public_note),
     toNullableText(body.private_note)
   ).run();
+
+  if (!work.cover_r2_key && toNullableText(body.cover_url)) {
+    const savedKey = await saveCoverFromUrl(work.id, body.cover_url, env);
+    if (savedKey) {
+      await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(savedKey, work.id).run();
+    }
+  }
 
   const copy = await env.DB.prepare('SELECT * FROM copies WHERE id = ?').bind(res.meta.last_row_id).first();
   return json({ copy }, 201);
@@ -75,7 +84,7 @@ export async function handleUpdateCopy(id, request, env) {
   await env.DB.prepare(
     `UPDATE copies SET
       status = ?, edition_label = ?, language = ?, binding = ?, condition = ?,
-      source = ?, price_eur = ?, location = ?, lent_to = ?,
+      source = ?, price_eur = ?, location = ?, lent_to = ?, isbn = ?,
       is_public_vechsl = ?, is_public_wishlist = ?, public_note = ?, private_note = ?,
       updated_at = datetime('now')
      WHERE id = ?`
@@ -89,6 +98,7 @@ export async function handleUpdateCopy(id, request, env) {
     body.price_eur !== undefined ? toNullableNumber(body.price_eur) : existing.price_eur,
     body.location !== undefined ? toNullableText(body.location) : existing.location,
     body.lent_to !== undefined ? toNullableText(body.lent_to) : existing.lent_to,
+    body.isbn !== undefined ? toNullableText(body.isbn) : existing.isbn,
     isPublicVechsl,
     isPublicWishlist,
     body.public_note !== undefined ? toNullableText(body.public_note) : existing.public_note,

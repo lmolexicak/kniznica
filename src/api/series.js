@@ -16,7 +16,12 @@ export async function handleListSeries(request, env) {
 
   const [seriesRes, worksRes, copiesRes] = await Promise.all([
     env.DB.prepare('SELECT * FROM series ORDER BY universe ASC, name ASC').all(),
-    env.DB.prepare('SELECT id, series_id FROM works WHERE series_id IS NOT NULL').all(),
+    env.DB.prepare(
+      `SELECT id, series_id, cover_r2_key
+       FROM works
+       WHERE series_id IS NOT NULL
+       ORDER BY (series_order IS NULL), series_order ASC, id ASC`
+    ).all(),
     env.DB.prepare("SELECT DISTINCT work_id, status FROM copies WHERE status IN ('owned', 'ordered')").all(),
   ]);
 
@@ -28,9 +33,16 @@ export async function handleListSeries(request, env) {
   }
 
   const worksBySeries = new Map();
+  const coversBySeries = new Map();
   for (const w of worksRes.results || []) {
     if (!worksBySeries.has(w.series_id)) worksBySeries.set(w.series_id, []);
     worksBySeries.get(w.series_id).push(w.id);
+
+    if (w.cover_r2_key) {
+      if (!coversBySeries.has(w.series_id)) coversBySeries.set(w.series_id, []);
+      const list = coversBySeries.get(w.series_id);
+      if (list.length < 4) list.push(w.cover_r2_key);
+    }
   }
 
   const series = (seriesRes.results || [])
@@ -47,6 +59,7 @@ export async function handleListSeries(request, env) {
         owned_works: ownedCount,
         ordered_works: orderedCount,
         missing_works: Math.max(0, wIds.length - ownedCount),
+        preview_covers: coversBySeries.get(s.id) || [],
       };
     });
 

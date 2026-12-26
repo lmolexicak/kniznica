@@ -10,27 +10,34 @@ import {
   toNullableNumber,
   toNullableText,
 } from '../utils/normalize.js';
+import { saveCoverFromUrl } from './covers.js';
 
 export async function attachWorkRelations(db, works) {
   if (!works.length) return [];
   const ids = works.map((w) => w.id);
-  const placeholders = ids.map(() => '?').join(',');
-
-  const [copiesRes, readingRes] = await Promise.all([
-    db.prepare(`SELECT * FROM copies WHERE work_id IN (${placeholders}) ORDER BY id ASC`).bind(...ids).all(),
-    db.prepare(`SELECT * FROM reading_progress WHERE work_id IN (${placeholders})`).bind(...ids).all(),
-  ]);
+  const CHUNK_SIZE = 50;
 
   const copiesByWork = new Map();
-  for (const c of copiesRes.results || []) {
-    if (!copiesByWork.has(c.work_id)) copiesByWork.set(c.work_id, []);
-    copiesByWork.get(c.work_id).push(c);
-  }
-
   const readingByWork = new Map();
-  for (const r of readingRes.results || []) {
-    if (!readingByWork.has(r.work_id)) readingByWork.set(r.work_id, {});
-    readingByWork.get(r.work_id)[r.reader] = r;
+
+  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(',');
+
+    const [copiesRes, readingRes] = await Promise.all([
+      db.prepare(`SELECT * FROM copies WHERE work_id IN (${placeholders}) ORDER BY id ASC`).bind(...chunk).all(),
+      db.prepare(`SELECT * FROM reading_progress WHERE work_id IN (${placeholders})`).bind(...chunk).all(),
+    ]);
+
+    for (const c of copiesRes.results || []) {
+      if (!copiesByWork.has(c.work_id)) copiesByWork.set(c.work_id, []);
+      copiesByWork.get(c.work_id).push(c);
+    }
+
+    for (const r of readingRes.results || []) {
+      if (!readingByWork.has(r.work_id)) readingByWork.set(r.work_id, {});
+      readingByWork.get(r.work_id)[r.reader] = r;
+    }
   }
 
   return works.map((w) => {
@@ -144,60 +151,101 @@ export async function handleCheckDuplicate(request, env) {
 }
 
 export async function handleListWorks(request, env) {
-  const url = new URL(request.url);
-  const q = normalizeText(url.searchParams.get('q') || '');
-  const owner = url.searchParams.get('owner');
-  const status = url.searchParams.get('status');
-  const missingOnly = url.searchParams.get('missing_only') === '1';
-  const seriesId = url.searchParams.get('series_id');
-  const location = normalizeText(url.searchParams.get('location') || '');
+  try {
+    const url = new URL(request.url);
+    const q = normalizeText(url.searchParams.get('q') || '');
+    const rawOwner = (url.searchParams.get('owner') || '').trim().toUpperCase();
+    const status = (url.searchParams.get('status') || '').trim();
+    const missingOnly = url.searchParams.get('missing_only') === '1';
+    const seriesId = url.searchParams.get('series_id');
+    const location = normalizeText(url.searchParams.get('location') || '');
 
-  let sql = `SELECT w.*, s.name AS series_name, s.universe AS series_universe
-             FROM works w
-             LEFT JOIN series s ON s.id = w.series_id`;
-  const binds = [];
-  if (seriesId) {
-    sql += ' WHERE w.series_id = ?';
-    binds.push(Number(seriesId));
-  }
-  sql += ' ORDER BY w.created_at DESC, w.id DESC';
+    const parsedLimit = Number.parseInt(url.searchParams.get('limit') || '50', 10);
+    const parsedOffset = Number.parseInt(url.searchParams.get('offset') || '0', 10);
+    const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 80) : 50;
+    const offset = Number.isFinite(parsedOffset) ? Math.max(parsedOffset, 0) : 0;
 
-  const res = await env.DB.prepare(sql).bind(...binds).all();
-  const enriched = await attachWorkRelations(env.DB, res.results || []);
+    const where = [];
+    const binds = [];
 
-  const filtered = enriched.filter((w) => {
-    if (owner && !ownerTagMatches(w.owner_tags, owner)) return false;
+    if (seriesId) {
+      where.push('w.series_id = ?');
+      binds.push(Number(seriesId));
+    }
+
+    if (rawOwner && ['M', 'L', 'B', 'T'].includes(rawOwner)) {
+      where.push("(',' || REPLACE(COALESCE(w.owner_tags, ''), ' ', '') || ',') LIKE '%,' || ? || ',%'");
+      binds.push(rawOwner);
+    }
 
     if (status && VALID_STATUSES.includes(status)) {
-      if (!w.copies.some((c) => c.status === status)) return false;
+      where.push('EXISTS (SELECT 1 FROM copies c WHERE c.work_id = w.id AND c.status = ?)');
+      binds.push(status);
     }
 
     if (missingOnly) {
-      const hasWishlistOrUpgrade = w.copies.some((c) => c.status === 'wishlist' || c.status === 'upgrade');
-      const isMissingInSeries = w.series_id !== null && !w.copies.some((c) => c.status === 'owned' || c.status === 'ordered' || c.status === 'lent');
-      if (!hasWishlistOrUpgrade && !isMissingInSeries) return false;
+      where.push(
+        "(EXISTS (SELECT 1 FROM copies c WHERE c.work_id = w.id AND c.status IN ('wishlist', 'upgrade')) " +
+        "OR (w.series_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM copies c WHERE c.work_id = w.id AND c.status IN ('owned', 'ordered', 'lent'))))"
+      );
     }
 
-    if (location) {
-      if (!w.copies.some((c) => normalizeText(c.location).includes(location))) return false;
+    const whereSql = where.length ? ` WHERE ${where.join(' AND ')}` : '';
+
+    // Ak nie je textové vyhľadávanie ani filter polohy, stránkujeme priamo v SQL
+    if (!q && !location) {
+      const countSql = `SELECT COUNT(*) AS total FROM works w${whereSql}`;
+      const listSql = `SELECT w.*, s.name AS series_name, s.universe AS series_universe
+                       FROM works w
+                       LEFT JOIN series s ON s.id = w.series_id${whereSql}
+                       ORDER BY w.created_at DESC, w.id DESC
+                       LIMIT ? OFFSET ?`;
+
+      const [countRes, listRes] = await Promise.all([
+        env.DB.prepare(countSql).bind(...binds).first(),
+        env.DB.prepare(listSql).bind(...binds, limit, offset).all(),
+      ]);
+
+      const total = Number(countRes?.total || 0);
+      const enriched = await attachWorkRelations(env.DB, listRes.results || []);
+      return json({ works: enriched, total });
     }
 
-    if (q) {
-      const haystack = [
-        w.normalized_key,
-        normalizeText(w.title),
-        normalizeText(w.original_title),
-        normalizeText(w.author),
-        normalizeText(w.series_name),
-        ...w.copies.map((c) => normalizeText(c.edition_label)),
-      ].join(' ');
-      if (!haystack.includes(q)) return false;
-    }
+    // Pri textovom vyhľadávaní (bez diakritiky) alebo polohe filtrujeme na ľahkom dotaze a vzťahy dotiahneme len pre aktuálnu stranu
+    const searchSql = `SELECT w.*, s.name AS series_name, s.universe AS series_universe,
+                         (SELECT GROUP_CONCAT(COALESCE(c.edition_label, ''), ' ') FROM copies c WHERE c.work_id = w.id) AS _editions,
+                         (SELECT GROUP_CONCAT(COALESCE(c.location, ''), ' ') FROM copies c WHERE c.work_id = w.id) AS _locations
+                       FROM works w
+                       LEFT JOIN series s ON s.id = w.series_id${whereSql}
+                       ORDER BY w.created_at DESC, w.id DESC`;
 
-    return true;
-  });
+    const res = await env.DB.prepare(searchSql).bind(...binds).all();
+    const matched = (res.results || []).filter((w) => {
+      if (location && !normalizeText(w._locations).includes(location)) {
+        return false;
+      }
+      if (q) {
+        const haystack = [
+          w.normalized_key || '',
+          normalizeText(w.title),
+          normalizeText(w.original_title),
+          normalizeText(w.author),
+          normalizeText(w.series_name),
+          normalizeText(w._editions),
+        ].join(' ');
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
 
-  return json({ works: filtered });
+    const total = matched.length;
+    const page = matched.slice(offset, offset + limit).map(({ _editions, _locations, ...rest }) => rest);
+    const enriched = await attachWorkRelations(env.DB, page);
+    return json({ works: enriched, total });
+  } catch (e) {
+    console.error('handleListWorks error:', e);
+    return json({ error: e?.message || 'Chyba pri načítaní kníh.' }, 500);
+  }
 }
 
 export async function handleGetWork(id, env) {
@@ -245,15 +293,22 @@ export async function handleCreateWork(request, env) {
 
   const workId = insert.meta.last_row_id;
 
+  if (!toNullableText(body.cover_r2_key) && toNullableText(body.cover_url)) {
+    const savedKey = await saveCoverFromUrl(workId, body.cover_url, env);
+    if (savedKey) {
+      await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(savedKey, workId).run();
+    }
+  }
+
   if (body.copy && typeof body.copy === 'object') {
     const c = body.copy;
     const status = VALID_STATUSES.includes(c.status) ? c.status : 'owned';
     await env.DB.prepare(
       `INSERT INTO copies (
         work_id, status, edition_label, language, binding, condition,
-        source, price_eur, location, lent_to,
+        source, price_eur, location, lent_to, isbn,
         is_public_vechsl, is_public_wishlist, public_note, private_note
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       workId,
       status,
@@ -265,6 +320,7 @@ export async function handleCreateWork(request, env) {
       toNullableNumber(c.price_eur),
       toNullableText(c.location),
       toNullableText(c.lent_to),
+      toNullableText(c.isbn),
       c.is_public_vechsl ? 1 : 0,
       c.is_public_wishlist ? 1 : 0,
       toNullableText(c.public_note),
@@ -314,7 +370,11 @@ export async function handleUpdateWork(id, request, env) {
 }
 
 export async function handleDeleteWork(id, env) {
-  const res = await env.DB.prepare('DELETE FROM works WHERE id = ?').bind(id).run();
-  if (!res.meta.changes) return err('Dielo neexistuje.', 404);
+  const existing = await env.DB.prepare('SELECT id, cover_r2_key FROM works WHERE id = ?').bind(id).first();
+  if (!existing) return err('Dielo neexistuje.', 404);
+  if (existing.cover_r2_key) {
+    await env.COVERS.delete(existing.cover_r2_key).catch(() => {});
+  }
+  await env.DB.prepare('DELETE FROM works WHERE id = ?').bind(id).run();
   return json({ deleted: true, id });
 }

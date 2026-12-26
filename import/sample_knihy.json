@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "series": [
+    {
+      "key": "wot",
+      "name": "Kolo času (Wheel of Time)",
+      "universe": "Wheel of Time",
+      "default_author": "Robert Jordan",
+      "total_planned": 15,
+      "owner_tags": "M",
+      "notes": "voliteľná poznámka"
+    }
+  ],
+  "works": [
+    {
+      "title": "Oko světa",
+      "original_title": "The Eye of the World",
+      "author": "Robert Jordan",
+      "series_key": "wot",
+      "series_order": 1,
+      "series_label": "1",
+      "owner_tags": "M",
+      "bazaar_price_note": "KB 2,07 € | Restorio 1,84 €",
+      "notes": "voliteľná poznámka",
+      "copies": [
+        {
+          "status": "owned",
+          "edition_label": "EN 1980",
+          "language": "EN",
+          "binding": "PB",
+          "condition": "dobrá",
+          "source": "Vinted",
+          "location": "Mário – polička",
+          "private_note": "Import: hárok M"
+        }
+      ]
+    }
+  ]
+}
