@@ -1,3 +1,4 @@
+import { clearBackLayers } from './backStack.js';
 import { initModalEvents } from './modals.js';
 import { initThemeToggle } from './utils.js';
 import { renderLibraryView } from './views/library.js';
@@ -9,6 +10,7 @@ import { renderAddImportView } from './views/addImport.js';
 const state = {
   tab: 'library',
   owner: '',
+  viewToken: 0,
 };
 
 const views = {
@@ -22,6 +24,8 @@ const views = {
 function navigate(tab) {
   if (!views[tab]) tab = 'library';
   state.tab = tab;
+  state.viewToken += 1;
+  clearBackLayers();
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tab);
   });

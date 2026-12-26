@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { popBackLayer, pushBackLayer } from '../backStack.js';
 import { copyFormFields, readCopyForm } from '../modals.js';
 import { debounce, esc, renderCopyBadge, showToast } from '../utils.js';
 
@@ -111,7 +112,7 @@ export async function renderAddImportView(root) {
     };
   }
 
-  function stopScanner() {
+  function stopScannerUi() {
     if (scanTimer) {
       clearInterval(scanTimer);
       scanTimer = null;
@@ -122,6 +123,10 @@ export async function renderAddImportView(root) {
     }
     if (scannerVideo) scannerVideo.srcObject = null;
     if (scannerBox) scannerBox.style.display = 'none';
+  }
+
+  function closeScanner() {
+    popBackLayer('isbn-scanner');
   }
 
   async function runDuplicateCheck() {
@@ -219,10 +224,10 @@ export async function renderAddImportView(root) {
 
   const scanBtn = document.getElementById('btn-isbn-scan');
   if (scanBtn) {
-    document.getElementById('btn-isbn-scan-stop').onclick = stopScanner;
+    document.getElementById('btn-isbn-scan-stop').onclick = closeScanner;
     scanBtn.onclick = async () => {
       if (activeStream) {
-        stopScanner();
+        closeScanner();
         return;
       }
       try {
@@ -234,6 +239,7 @@ export async function renderAddImportView(root) {
         scannerVideo.srcObject = activeStream;
         scannerBox.style.display = 'block';
         await scannerVideo.play();
+        pushBackLayer('isbn-scanner', stopScannerUi);
 
         scanTimer = setInterval(async () => {
           if (!activeStream || scannerVideo.readyState < 2) return;
@@ -241,7 +247,7 @@ export async function renderAddImportView(root) {
             const codes = await detector.detect(scannerVideo);
             const match = codes.find((c) => c.rawValue && /^\d{8,13}$/.test(c.rawValue));
             if (match) {
-              stopScanner();
+              closeScanner();
               isbnInput.value = match.rawValue;
               doIsbnLookup(match.rawValue);
             }
@@ -250,7 +256,7 @@ export async function renderAddImportView(root) {
           }
         }, 250);
       } catch (e) {
-        stopScanner();
+        stopScannerUi();
         showToast(e?.message || 'Nepodarilo sa spustiť kameru');
       }
     };
@@ -262,7 +268,7 @@ export async function renderAddImportView(root) {
 
   form.onsubmit = async (e) => {
     e.preventDefault();
-    stopScanner();
+    if (activeStream) closeScanner();
     const fd = new FormData(form);
     const workData = {
       title: fd.get('title'),

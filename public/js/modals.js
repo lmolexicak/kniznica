@@ -1,4 +1,5 @@
 import { api } from './api.js';
+import { popBackLayer, pushBackLayer } from './backStack.js';
 import {
   OWNERS,
   READING_LABELS,
@@ -13,8 +14,12 @@ import {
 const backdrop = () => document.getElementById('modal-backdrop');
 const box = () => document.getElementById('modal-box');
 
-export function closeModal() {
+function hideModalUi() {
   backdrop()?.classList.remove('open');
+}
+
+export function closeModal() {
+  popBackLayer('work-modal');
 }
 
 export function initModalEvents() {
@@ -31,6 +36,7 @@ export async function openWorkModal(workId, onChanged) {
   const { series } = await api.listSeries();
   renderWorkModal(work, series, onChanged);
   backdrop().classList.add('open');
+  pushBackLayer('work-modal', hideModalUi);
 }
 
 function renderWorkModal(work, seriesList, onChanged) {

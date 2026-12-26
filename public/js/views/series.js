@@ -1,9 +1,18 @@
 import { api } from '../api.js';
+import { popBackLayer, pushBackLayer } from '../backStack.js';
 import { openWorkModal } from '../modals.js';
 import { OWNERS, coverAssetUrl, esc, renderCopyBadge, renderCover, renderOwnerDots, showToast } from '../utils.js';
 
 export function renderSeriesView(root, state) {
+  const viewToken = state.viewToken;
   let selectedSeriesId = null;
+
+  function closeDetailUi() {
+    selectedSeriesId = null;
+    if (state.viewToken === viewToken) {
+      renderList();
+    }
+  }
 
   async function renderList() {
     const { series } = await api.listSeries(state.owner);
@@ -177,16 +186,14 @@ export function renderSeriesView(root, state) {
     `;
 
     document.getElementById('back-to-series').onclick = () => {
-      selectedSeriesId = null;
-      renderList();
+      popBackLayer('series-detail');
     };
 
     document.getElementById('delete-series-btn').onclick = async () => {
       if (!confirm(`Zmazať sériu "${series.name}"? (Samotné knihy zostanú v knižnici.)`)) return;
       await api.deleteSeries(series.id);
       showToast('Séria zmazaná');
-      selectedSeriesId = null;
-      renderList();
+      popBackLayer('series-detail');
     };
 
     document.getElementById('gen-slots-form').onsubmit = async (e) => {
@@ -209,6 +216,8 @@ export function renderSeriesView(root, state) {
         renderDetail();
       };
     });
+
+    pushBackLayer('series-detail', closeDetailUi);
   }
 
   renderList();
