@@ -1,6 +1,11 @@
 const stack = [];
+let ignorePopstates = 0;
 
 window.addEventListener('popstate', () => {
+  if (ignorePopstates > 0) {
+    ignorePopstates -= 1;
+    return;
+  }
   const top = stack.pop();
   if (!top) return;
   try {
@@ -27,9 +32,17 @@ export function popBackLayer(id) {
   return true;
 }
 
-export function clearBackLayers() {
+export function clearBackLayers(keepId = null) {
   if (!stack.length) return;
-  const removed = stack.splice(0);
+  let startIdx = 0;
+  if (keepId !== null) {
+    const keepIdx = stack.findIndex((item) => item.id === keepId);
+    if (keepIdx !== -1) startIdx = keepIdx + 1;
+  }
+
+  const removed = stack.splice(startIdx);
+  if (!removed.length) return;
+
   const pendingSteps = removed.filter((item) => !item.closing).length;
 
   for (let i = removed.length - 1; i >= 0; i -= 1) {
@@ -41,6 +54,7 @@ export function clearBackLayers() {
   }
 
   if (pendingSteps > 0) {
+    ignorePopstates += 1;
     history.go(-pendingSteps);
   }
 }

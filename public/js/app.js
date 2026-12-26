@@ -1,4 +1,4 @@
-import { clearBackLayers } from './backStack.js';
+import { clearBackLayers, pushBackLayer } from './backStack.js';
 import { initModalEvents } from './modals.js';
 import { initThemeToggle } from './utils.js';
 import { renderLibraryView } from './views/library.js';
@@ -21,16 +21,32 @@ const views = {
   add: renderAddImportView,
 };
 
-function navigate(tab) {
+function renderTab(tab) {
   if (!views[tab]) tab = 'library';
   state.tab = tab;
   state.viewToken += 1;
-  clearBackLayers();
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tab);
   });
   const root = document.getElementById('app');
   views[tab](root, state, navigate);
+}
+
+function navigate(tab) {
+  if (!views[tab]) tab = 'library';
+  state.tab = tab;
+  state.viewToken += 1;
+
+  if (tab === 'library') {
+    clearBackLayers();
+  } else {
+    clearBackLayers('sub-tab');
+    pushBackLayer('sub-tab', () => {
+      if (state.tab !== 'library') renderTab('library');
+    });
+  }
+
+  renderTab(tab);
 }
 
 function init() {
@@ -41,7 +57,7 @@ function init() {
     btn.addEventListener('click', () => navigate(btn.dataset.tab));
   });
 
-  navigate('library');
+  renderTab('library');
 }
 
 init();
