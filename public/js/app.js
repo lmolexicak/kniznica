@@ -1,23 +1,25 @@
-import { clearBackLayers, pushBackLayer } from './backStack.js';
-import { initModalEvents } from './modals.js';
-import { initThemeToggle } from './utils.js';
-import { renderLibraryView } from './views/library.js';
-import { renderSeriesView } from './views/series.js';
-import { renderAntikvariatView } from './views/antikvariat.js';
-import { renderVechslView } from './views/vechsl.js';
-import { renderAddImportView } from './views/addImport.js';
+import { clearBackLayers, popBackLayer, pushBackLayer } from './backStack.js';
+import { initModalEvents, setModalNavigator } from './modals.js?v=4';
+import { openImportModal } from './modalsEdit.js?v=4';
+import { initThemeToggle } from './utils.js?v=4';
+import { renderLibraryView } from './views/library.js?v=4';
+import { renderSeriesView } from './views/series.js?v=4';
+import { renderListsView } from './views/lists.js?v=4';
+import { renderAddImportView } from './views/addImport.js?v=4';
 
 const state = {
   tab: 'library',
   owner: '',
+  listsSubTab: 'antikvariat',
+  authorFilter: '',
+  openSeriesId: null,
   viewToken: 0,
 };
 
 const views = {
   library: renderLibraryView,
   series: renderSeriesView,
-  antikvariat: renderAntikvariatView,
-  vechsl: renderVechslView,
+  lists: renderListsView,
   add: renderAddImportView,
 };
 
@@ -25,17 +27,16 @@ function renderTab(tab) {
   if (!views[tab]) tab = 'library';
   state.tab = tab;
   state.viewToken += 1;
-  document.querySelectorAll('.nav-tab').forEach((btn) => {
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tab);
   });
   const root = document.getElementById('app');
   views[tab](root, state, navigate);
+  window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
 function navigate(tab) {
   if (!views[tab]) tab = 'library';
-  state.tab = tab;
-  state.viewToken += 1;
 
   if (tab === 'library') {
     clearBackLayers();
@@ -49,11 +50,69 @@ function navigate(tab) {
   renderTab(tab);
 }
 
+function initTopbarMenu() {
+  const toggleBtn = document.getElementById('menu-toggle');
+  const menu = document.getElementById('topbar-menu');
+  if (!toggleBtn || !menu) return;
+
+  function closeMenuUi() {
+    menu.classList.remove('open');
+    menu.setAttribute('aria-hidden', 'true');
+    toggleBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function closeMenu() {
+    if (!menu.classList.contains('open')) return;
+    if (!popBackLayer('topbar-menu')) closeMenuUi();
+  }
+
+  toggleBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (menu.classList.contains('open')) {
+      closeMenu();
+    } else {
+      menu.classList.add('open');
+      menu.setAttribute('aria-hidden', 'false');
+      toggleBtn.setAttribute('aria-expanded', 'true');
+      pushBackLayer('topbar-menu', closeMenuUi);
+    }
+  });
+
+  document.addEventListener('click', (e) => {
+    if (menu.classList.contains('open') && !e.target.closest('.menu-wrap')) {
+      closeMenu();
+    }
+  });
+
+  document.getElementById('menu-json-import')?.addEventListener('click', () => {
+    closeMenu();
+    setTimeout(() => {
+      openImportModal(() => renderTab(state.tab));
+    }, 30);
+  });
+
+  document.getElementById('menu-theme-toggle')?.addEventListener('click', () => {
+    closeMenu();
+  });
+}
+
 function init() {
   initThemeToggle();
   initModalEvents();
+  initTopbarMenu();
 
-  document.querySelectorAll('.nav-tab').forEach((btn) => {
+  setModalNavigator({
+    openSeries: (seriesId) => {
+      state.openSeriesId = seriesId;
+      setTimeout(() => navigate('series'), 30);
+    },
+    filterByAuthor: (author) => {
+      state.authorFilter = author;
+      setTimeout(() => navigate('library'), 30);
+    },
+  });
+
+  document.querySelectorAll('[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => navigate(btn.dataset.tab));
   });
 

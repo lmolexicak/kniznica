@@ -1,4 +1,6 @@
 import {
+  VALID_READERS,
+  VALID_READING_STATES,
   VALID_STATUSES,
   buildNormalizedKey,
   err,
@@ -194,6 +196,8 @@ export async function handleListWorks(request, env) {
     const seriesId = url.searchParams.get('series_id');
     const location = normalizeText(url.searchParams.get('location') || '');
     const authorParam = (url.searchParams.get('author') || '').trim();
+    const readingState = (url.searchParams.get('reading_state') || '').trim().toLowerCase();
+    const readerParam = (url.searchParams.get('reader') || '').trim().toUpperCase();
     const sortParam = (url.searchParams.get('sort') || 'newest').trim().toLowerCase();
     const orderBySql = SORT_CLAUSES[sortParam] || SORT_CLAUSES.newest;
 
@@ -234,6 +238,16 @@ export async function handleListWorks(request, env) {
         "(EXISTS (SELECT 1 FROM copies c WHERE c.work_id = w.id AND c.status IN ('wishlist', 'upgrade')) " +
         "OR (w.series_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM copies c WHERE c.work_id = w.id AND c.status IN ('owned', 'ordered', 'lent'))))"
       );
+    }
+
+    if (readingState && VALID_READING_STATES.includes(readingState)) {
+      if (readerParam && VALID_READERS.includes(readerParam)) {
+        where.push('EXISTS (SELECT 1 FROM reading_progress rp WHERE rp.work_id = w.id AND rp.reader = ? AND rp.state = ?)');
+        binds.push(readerParam, readingState);
+      } else {
+        where.push('EXISTS (SELECT 1 FROM reading_progress rp WHERE rp.work_id = w.id AND rp.state = ?)');
+        binds.push(readingState);
+      }
     }
 
     const whereSql = where.length ? ` WHERE ${where.join(' AND ')}` : '';

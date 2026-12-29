@@ -2,12 +2,12 @@
 <html lang="sk">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Knižnica — Rodinná evidencia kníh</title>
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.json">
-  <meta name="theme-color" content="#2f5d50">
-  <link rel="stylesheet" href="/css/style.css">
+  <meta name="theme-color" content="#10b981">
+  <link rel="stylesheet" href="/css/style.css?v=4">
 </head>
 <body>
   <header class="topbar">
@@ -16,31 +16,82 @@
         <img src="/icon.svg" alt="">
         <span>Knižnica</span>
       </div>
+
+      <nav class="desktop-nav" aria-label="Hlavná navigácia">
+        <button class="desktop-nav-btn active" data-tab="library" type="button">Polica</button>
+        <button class="desktop-nav-btn" data-tab="series" type="button">Série</button>
+        <button class="desktop-nav-btn" data-tab="lists" type="button">Zoznamy</button>
+        <button class="desktop-nav-btn desktop-nav-add" data-tab="add" type="button">+ Pridať</button>
+      </nav>
+
       <div class="topbar-actions">
-        <a href="/verejne" class="btn btn-sm" target="_blank" rel="noopener">Verejná stránka ↗</a>
-        <button id="theme-toggle" class="btn btn-sm btn-icon" type="button" title="Prepnúť režim">🌙</button>
+        <div class="menu-wrap">
+          <button id="menu-toggle" class="icon-btn" type="button" aria-label="Menu" aria-haspopup="menu" aria-expanded="false">⋮</button>
+          <div id="topbar-menu" class="topbar-menu" role="menu" aria-hidden="true">
+            <a href="/verejne" class="menu-item" target="_blank" rel="noopener" role="menuitem">
+              <span class="menu-item-icon">↗</span>
+              <span>Verejná stránka</span>
+            </a>
+            <button id="menu-json-import" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-icon">⤓</span>
+              <span>JSON Import</span>
+            </button>
+            <button id="menu-theme-toggle" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-icon">🌙</span>
+              <span>Tmavý režim</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </header>
 
-  <nav class="nav-tabs" aria-label="Hlavná navigácia">
-    <div class="nav-tabs-inner">
-      <button class="nav-tab active" data-tab="library" type="button">Prehľad</button>
-      <button class="nav-tab" data-tab="series" type="button">Série</button>
-      <button class="nav-tab" data-tab="antikvariat" type="button">Antikvariát</button>
-      <button class="nav-tab" data-tab="vechsl" type="button">Vechsl &amp; Požičané</button>
-      <button class="nav-tab" data-tab="add" type="button">Pridať / Import</button>
+  <main id="app" class="container app-main"></main>
+
+  <nav class="bottom-nav" aria-label="Hlavná navigácia">
+    <div class="bottom-nav-inner">
+      <button class="bottom-nav-btn active" data-tab="library" type="button">
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        </svg>
+        <span>Polica</span>
+      </button>
+      <button class="bottom-nav-btn" data-tab="series" type="button">
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="6" height="16" rx="1"></rect>
+          <rect x="10" y="4" width="5" height="16" rx="1"></rect>
+          <path d="M16 5l4 14"></path>
+        </svg>
+        <span>Série</span>
+      </button>
+      <button class="bottom-nav-btn" data-tab="lists" type="button">
+        <svg class="nav-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="8" y1="6" x2="21" y2="6"></line>
+          <line x1="8" y1="12" x2="21" y2="12"></line>
+          <line x1="8" y1="18" x2="21" y2="18"></line>
+          <circle cx="4" cy="6" r="1"></circle>
+          <circle cx="4" cy="12" r="1"></circle>
+          <circle cx="4" cy="18" r="1"></circle>
+        </svg>
+        <span>Zoznamy</span>
+      </button>
+      <button class="bottom-nav-btn bottom-nav-add" data-tab="add" type="button">
+        <span>+ Pridať</span>
+      </button>
     </div>
   </nav>
-
-  <main id="app" class="container"></main>
 
   <div id="modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true">
     <div id="modal-box" class="modal-box"></div>
   </div>
 
+  <div id="submodal-backdrop" class="modal-backdrop modal-backdrop-sub" role="dialog" aria-modal="true">
+    <div id="submodal-box" class="modal-box"></div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/app.js?v=4"></script>
 </body>
 </html>

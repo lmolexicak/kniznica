@@ -1,30 +1,66 @@
-import { api } from './api.js';
+import { api } from './api.js?v=4';
 import { popBackLayer, pushBackLayer } from './backStack.js';
+import { openCopyEditModal, openWorkEditModal } from './modalsEdit.js?v=4';
 import {
   OWNERS,
   READING_LABELS,
   STATUS_LABELS,
   esc,
-  renderCopyBadge,
   renderCover,
-  resizeImageForUpload,
+  renderOwnerDots,
   showToast,
-} from './utils.js';
+} from './utils.js?v=4';
 
 const backdrop = () => document.getElementById('modal-backdrop');
 const box = () => document.getElementById('modal-box');
+const subBackdrop = () => document.getElementById('submodal-backdrop');
 
-function hideModalUi() {
+let activePrimaryLayerId = null;
+let activeSubLayerId = null;
+let navHandlers = {};
+
+export function setModalNavigator(handlers = {}) {
+  navHandlers = handlers;
+}
+
+export function hidePrimaryModalUi() {
   backdrop()?.classList.remove('open');
+  activePrimaryLayerId = null;
+}
+
+export function hideSubModalUi() {
+  subBackdrop()?.classList.remove('open');
+  activeSubLayerId = null;
+}
+
+export function setPrimaryLayer(id) {
+  activePrimaryLayerId = id;
+}
+
+export function setSubLayer(id) {
+  activeSubLayerId = id;
 }
 
 export function closeModal() {
-  popBackLayer('work-modal');
+  if (activeSubLayerId) {
+    if (!popBackLayer(activeSubLayerId)) hideSubModalUi();
+    return;
+  }
+  if (activePrimaryLayerId) {
+    if (!popBackLayer(activePrimaryLayerId)) hidePrimaryModalUi();
+  }
 }
 
 export function initModalEvents() {
   backdrop()?.addEventListener('click', (e) => {
-    if (e.target === backdrop()) closeModal();
+    if (e.target === backdrop() && activePrimaryLayerId) {
+      if (!popBackLayer(activePrimaryLayerId)) hidePrimaryModalUi();
+    }
+  });
+  subBackdrop()?.addEventListener('click', (e) => {
+    if (e.target === subBackdrop() && activeSubLayerId) {
+      if (!popBackLayer(activeSubLayerId)) hideSubModalUi();
+    }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') closeModal();
@@ -32,171 +68,164 @@ export function initModalEvents() {
 }
 
 export async function openWorkModal(workId, onChanged) {
-  const { work } = await api.getWork(workId);
-  const { series } = await api.listSeries();
-  renderWorkModal(work, series, onChanged);
+  const [{ work }, { series }] = await Promise.all([
+    api.getWork(workId),
+    api.listSeries(),
+  ]);
+  renderWorkDetail(work, series, onChanged);
   backdrop().classList.add('open');
-  pushBackLayer('work-modal', hideModalUi);
+  setPrimaryLayer('work-modal');
+  pushBackLayer('work-modal', hidePrimaryModalUi);
 }
 
-function renderWorkModal(work, seriesList, onChanged) {
+function renderCopyCard(work, c) {
+  const statusKey = c.status || 'owned';
+  const statusText = STATUS_LABELS[statusKey] || statusKey;
+  const editionTitle = c.edition_label || statusText;
+  const langBinding = [c.language, c.binding].filter(Boolean).join(' · ');
+  const metaBits = [
+    langBinding,
+    c.isbn ? `ISBN ${c.isbn}` : '',
+    c.condition,
+    c.location,
+    c.price_eur !== null && c.price_eur !== undefined ? `${c.price_eur} €` : '',
+  ].filter(Boolean);
+
+  return `
+    <article class="copy-card" data-copy-card="${c.id}" role="button" tabindex="0">
+      ${renderCover(
+        { title: c.edition_label || work.title, author: work.author, series_name: work.series_name },
+        { size: 'sm', coverKey: c.cover_r2_key || null }
+      )}
+      <div class="copy-card-body">
+        <div class="copy-card-head">
+          <span class="copy-card-edition">${esc(editionTitle)}</span>
+          <span class="badge badge-${esc(statusKey)}">${esc(statusText)}</span>
+        </div>
+        ${metaBits.length ? `<div class="copy-card-meta">${esc(metaBits.join(' · '))}</div>` : ''}
+        ${c.lent_to ? `<div class="copy-card-meta">Požičané: <strong>${esc(c.lent_to)}</strong></div>` : ''}
+        ${c.public_note ? `<div class="copy-card-meta">Verejná pozn.: ${esc(c.public_note)}</div>` : ''}
+        ${c.private_note ? `<div class="copy-card-meta">Pozn.: ${esc(c.private_note)}</div>` : ''}
+      </div>
+    </article>
+  `;
+}
+
+function renderWorkDetail(work, seriesList, onChanged) {
   const nextReadingState = { unread: 'reading', reading: 'read', read: 'unread' };
+  const copies = Array.isArray(work.copies) ? work.copies : [];
+  const trimmedAuthor = String(work.author || '').trim();
+  const seriesLabel = work.series_name
+    ? `${work.series_name}${work.series_label ? ` #${work.series_label}` : ''}`
+    : '';
 
   box().innerHTML = `
-    <div class="modal-header">
-      <h2>${esc(work.title)}</h2>
-      <button class="btn btn-sm" id="modal-close-btn" type="button">✕</button>
+    <div class="detail-topbar">
+      <div class="detail-topbar-left">
+        <button id="detail-back-btn" class="icon-btn" type="button" aria-label="Späť">←</button>
+        <span class="detail-topbar-title">Detail diela</span>
+      </div>
+      <div class="detail-topbar-actions">
+        <button id="detail-edit-btn" class="icon-btn" type="button" title="Upraviť údaje diela" aria-label="Upraviť dielo">✎</button>
+        <div class="menu-wrap">
+          <button id="detail-more-btn" class="icon-btn" type="button" aria-label="Ďalšie akcie">⋮</button>
+          <div id="detail-more-menu" class="topbar-menu" role="menu">
+            <button id="detail-delete-btn" class="menu-item menu-item-danger" type="button" role="menuitem">
+              <span class="menu-item-icon">🗑</span>
+              <span>Zmazať dielo</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div class="stack">
-      <div class="modal-cover-section">
+      <div class="detail-hero">
         ${renderCover(work, { size: 'lg' })}
-        <div class="stack" style="flex:1;gap:0.45rem;">
-          <div class="form-section-title" style="margin:0;">Obálka</div>
-          <div class="row">
-            <button type="button" class="btn btn-sm" id="modal-cover-auto">Nájsť automaticky</button>
-            <button type="button" class="btn btn-sm" id="modal-cover-upload-btn">Odfotiť / Nahrať fotku</button>
-            <input type="file" id="modal-cover-file" accept="image/*" style="display:none;">
-            ${work.cover_r2_key ? `<button type="button" class="btn btn-sm btn-danger" id="modal-cover-delete">Odstrániť</button>` : ''}
+        <div class="detail-hero-info">
+          ${work.series_id && seriesLabel ? `
+            <div>
+              <button type="button" class="badge badge-series badge-clickable" id="detail-series-btn">
+                ${esc(seriesLabel)}
+              </button>
+            </div>
+          ` : ''}
+          <h2 class="detail-title">${esc(work.title)}</h2>
+          ${work.original_title ? `<div class="detail-orig">${esc(work.original_title)}</div>` : ''}
+          ${trimmedAuthor ? `<button type="button" class="detail-author-btn" id="detail-author-btn">${esc(trimmedAuthor)}</button>` : ''}
+          <div class="row" style="margin-top:0.25rem;gap:0.25rem;">
+            ${renderOwnerDots(work.owner_tags)}
           </div>
-          <div class="muted" style="font-size:0.78rem;">Fotka sa automaticky zmenší na max. 400 px šírku pred nahratím.</div>
         </div>
       </div>
 
+      ${work.bazaar_price_note ? `<div class="price-note">${esc(work.bazaar_price_note)}</div>` : ''}
+      ${work.notes ? `<div class="muted">${esc(work.notes)}</div>` : ''}
+
       <div>
-        <div class="muted" style="margin-bottom:0.35rem;">Čitateľský pokrok (klikni pre prepnutie):</div>
+        <div class="section-heading" style="margin-bottom:0.4rem;">Čitateľský pokrok</div>
         <div class="reading-pills">
           ${OWNERS.map((r) => {
-            const p = work.reading_progress?.[r] || { state: 'unread', is_favorite: 0 };
+            const p = work.reading_progress?.[r] || { state: 'unread' };
             return `<button type="button" class="reading-pill state-${esc(p.state)}" data-reader="${r}" data-state="${esc(p.state)}">
-              ${r}: ${esc(READING_LABELS[p.state])}
+              ${r} · ${esc(READING_LABELS[p.state])}
             </button>`;
           }).join('')}
         </div>
       </div>
 
-      <div class="form-section-title">Exempláre (${work.copies.length})</div>
-      <div class="stack" id="modal-copies-list">
-        ${work.copies.length ? work.copies.map((c) => `
-          <div class="card" style="padding:0.65rem 0.8rem;">
-            <div class="row-between">
-              <div class="row">
-                ${renderCopyBadge(c)}
-                <span class="muted">${esc([c.language, c.binding, c.condition, c.location, c.isbn ? `ISBN ${c.isbn}` : ''].filter(Boolean).join(' · '))}</span>
-              </div>
-              <div class="row">
-                ${c.price_eur !== null && c.price_eur !== undefined ? `<span class="muted">${c.price_eur} €</span>` : ''}
-                <button class="btn btn-sm" data-edit-copy="${c.id}" type="button">Upraviť</button>
-                <button class="btn btn-sm btn-danger" data-del-copy="${c.id}" type="button">Zmazať</button>
-              </div>
-            </div>
-            ${c.lent_to ? `<div class="muted" style="margin-top:0.25rem;">Požičané: <strong>${esc(c.lent_to)}</strong></div>` : ''}
-            ${c.public_note ? `<div class="muted" style="margin-top:0.25rem;">Verejná pozn.: ${esc(c.public_note)}</div>` : ''}
-            ${c.private_note ? `<div class="muted" style="margin-top:0.25rem;">Súkromná pozn.: ${esc(c.private_note)}</div>` : ''}
-          </div>
-        `).join('') : '<div class="muted">Zatiaľ žiadny exemplár (Ghost Card).</div>'}
+      <div class="section-heading">Exempláre (${copies.length})</div>
+      <div class="stack" id="detail-copies-list">
+        ${copies.length
+          ? copies.map((c) => renderCopyCard(work, c)).join('')
+          : '<div class="empty-state" style="padding:1.25rem;">Zatiaľ žiadny exemplár (chýbajúci diel).</div>'}
       </div>
 
-      <details id="add-copy-details">
-        <summary class="btn btn-sm" style="display:inline-flex;list-style:none;">+ Pridať ďalší exemplár</summary>
-        <form id="modal-add-copy-form" class="card stack" style="margin-top:0.5rem;">
-          ${copyFormFields({})}
-          <button class="btn btn-primary btn-sm" type="submit">Uložiť exemplár</button>
-        </form>
-      </details>
-
-      <details>
-        <summary class="btn btn-sm" style="display:inline-flex;list-style:none;">Upraviť údaje diela</summary>
-        <form id="modal-edit-work-form" class="card stack" style="margin-top:0.5rem;">
-          <div class="form-grid">
-            <div><label>Názov *</label><input name="title" type="text" required value="${esc(work.title)}"></div>
-            <div><label>Originálny názov</label><input name="original_title" type="text" value="${esc(work.original_title || '')}"></div>
-            <div><label>Autor</label><input name="author" type="text" value="${esc(work.author || '')}"></div>
-            <div>
-              <label>Séria</label>
-              <select name="series_id">
-                <option value="">— Bez série —</option>
-                ${seriesList.map((s) => `<option value="${s.id}" ${s.id === work.series_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-              </select>
-            </div>
-            <div><label>Poradie v sérii (číslo)</label><input name="series_order" type="number" step="0.5" value="${esc(work.series_order ?? '')}"></div>
-            <div><label>Označenie dielu</label><input name="series_label" type="text" value="${esc(work.series_label || '')}"></div>
-            <div><label>Vlastníci (CSV: M,L,B,T)</label><input name="owner_tags" type="text" value="${esc(work.owner_tags || 'M')}"></div>
-            <div><label>Poznámka k cenám v bazároch</label><input name="bazaar_price_note" type="text" value="${esc(work.bazaar_price_note || '')}"></div>
-          </div>
-          <div><label>Poznámky k dielu</label><textarea name="notes">${esc(work.notes || '')}</textarea></div>
-          <div class="row-between">
-            <button class="btn btn-primary btn-sm" type="submit">Uložiť zmeny diela</button>
-            <button class="btn btn-danger btn-sm" id="modal-delete-work" type="button">Zmazať celé dielo</button>
-          </div>
-        </form>
-      </details>
+      <button type="button" class="btn btn-sm btn-block" id="detail-add-copy-btn">
+        + Pridať ďalšie vydanie
+      </button>
     </div>
   `;
 
-  document.getElementById('modal-close-btn').onclick = closeModal;
-
-  const autoCoverBtn = document.getElementById('modal-cover-auto');
-  autoCoverBtn.onclick = async () => {
-    autoCoverBtn.disabled = true;
-    autoCoverBtn.textContent = 'Hľadám…';
-    try {
-      const res = await api.autoCover(work.id);
-      if (res.found) {
-        showToast('Obálka nájdená a uložená');
-        openWorkModal(work.id, onChanged);
-        onChanged?.();
-      } else {
-        showToast(res.message || 'Obálka sa nenašla');
-        autoCoverBtn.disabled = false;
-        autoCoverBtn.textContent = 'Nájsť automaticky';
-      }
-    } catch (e) {
-      showToast(e?.message || 'Chyba pri hľadaní obálky');
-      autoCoverBtn.disabled = false;
-      autoCoverBtn.textContent = 'Nájsť automaticky';
-    }
+  const refresh = async () => {
+    await openWorkModal(work.id, onChanged);
+    onChanged?.();
   };
 
-  const uploadCoverBtn = document.getElementById('modal-cover-upload-btn');
-  const uploadCoverFile = document.getElementById('modal-cover-file');
-  uploadCoverBtn.onclick = () => uploadCoverFile.click();
-  uploadCoverFile.onchange = async () => {
-    const file = uploadCoverFile.files?.[0];
-    if (!file) return;
-    uploadCoverBtn.disabled = true;
-    uploadCoverBtn.textContent = 'Nahrávam…';
-    try {
-      const blob = await resizeImageForUpload(file, 400, 0.82);
-      await api.uploadCover(work.id, blob);
-      showToast('Obálka nahratá');
-      openWorkModal(work.id, onChanged);
-      onChanged?.();
-    } catch (e) {
-      showToast(e?.message || 'Chyba pri nahrávaní obálky');
-      uploadCoverBtn.disabled = false;
-      uploadCoverBtn.textContent = 'Odfotiť / Nahrať fotku';
-    } finally {
-      uploadCoverFile.value = '';
-    }
+  document.getElementById('detail-back-btn').onclick = closeModal;
+
+  document.getElementById('detail-edit-btn').onclick = () => {
+    openWorkEditModal(work, seriesList, refresh);
   };
 
-  const deleteCoverBtn = document.getElementById('modal-cover-delete');
-  if (deleteCoverBtn) {
-    deleteCoverBtn.onclick = async () => {
-      if (!confirm('Odstrániť obálku tejto knihy?')) return;
-      deleteCoverBtn.disabled = true;
-      try {
-        await api.deleteCover(work.id);
-        showToast('Obálka odstránená');
-        openWorkModal(work.id, onChanged);
-        onChanged?.();
-      } catch (e) {
-        showToast(e?.message || 'Chyba pri odstraňovaní obálky');
-        deleteCoverBtn.disabled = false;
-      }
-    };
-  }
+  const moreBtn = document.getElementById('detail-more-btn');
+  const moreMenu = document.getElementById('detail-more-menu');
+  moreBtn.onclick = (e) => {
+    e.stopPropagation();
+    moreMenu.classList.toggle('open');
+  };
+  box().addEventListener('click', (e) => {
+    if (!e.target.closest('.menu-wrap')) moreMenu.classList.remove('open');
+  });
+
+  document.getElementById('detail-delete-btn').onclick = async () => {
+    moreMenu.classList.remove('open');
+    if (!confirm(`Naozaj zmazať dielo "${work.title}" aj so všetkými exemplármi?`)) return;
+    await api.deleteWork(work.id);
+    showToast('Dielo zmazané');
+    closeModal();
+    onChanged?.();
+  };
+
+  document.getElementById('detail-series-btn')?.addEventListener('click', () => {
+    closeModal();
+    navHandlers.openSeries?.(work.series_id);
+  });
+
+  document.getElementById('detail-author-btn')?.addEventListener('click', () => {
+    closeModal();
+    navHandlers.filterByAuthor?.(trimmedAuthor);
+  });
 
   box().querySelectorAll('.reading-pill').forEach((btn) => {
     btn.onclick = async () => {
@@ -204,112 +233,25 @@ function renderWorkModal(work, seriesList, onChanged) {
       const next = nextReadingState[btn.dataset.state] || 'unread';
       await api.updateReading(work.id, reader, { state: next });
       showToast(`${reader}: ${READING_LABELS[next]}`);
-      openWorkModal(work.id, onChanged);
-      onChanged?.();
+      refresh();
     };
   });
 
-  box().querySelectorAll('[data-del-copy]').forEach((btn) => {
-    btn.onclick = async () => {
-      if (!confirm('Zmazať tento exemplár?')) return;
-      await api.deleteCopy(Number(btn.dataset.delCopy));
-      showToast('Exemplár zmazaný');
-      openWorkModal(work.id, onChanged);
-      onChanged?.();
+  box().querySelectorAll('[data-copy-card]').forEach((card) => {
+    const openEdit = () => {
+      const copy = copies.find((c) => c.id === Number(card.dataset.copyCard));
+      if (copy) openCopyEditModal(work, copy, refresh);
     };
-  });
-
-  box().querySelectorAll('[data-edit-copy]').forEach((btn) => {
-    btn.onclick = () => {
-      const copy = work.copies.find((c) => c.id === Number(btn.dataset.editCopy));
-      if (!copy) return;
-      const container = btn.closest('.card');
-      container.innerHTML = `
-        <form class="stack" id="edit-copy-inline">
-          ${copyFormFields(copy)}
-          <div class="row">
-            <button class="btn btn-primary btn-sm" type="submit">Uložiť</button>
-            <button class="btn btn-sm" type="button" id="cancel-copy-edit">Zrušiť</button>
-          </div>
-        </form>
-      `;
-      container.querySelector('#cancel-copy-edit').onclick = () => openWorkModal(work.id, onChanged);
-      container.querySelector('#edit-copy-inline').onsubmit = async (e) => {
+    card.onclick = openEdit;
+    card.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        await api.updateCopy(copy.id, readCopyForm(e.target));
-        showToast('Exemplár aktualizovaný');
-        openWorkModal(work.id, onChanged);
-        onChanged?.();
-      };
+        openEdit();
+      }
     };
   });
 
-  document.getElementById('modal-add-copy-form').onsubmit = async (e) => {
-    e.preventDefault();
-    await api.createCopy({ work_id: work.id, ...readCopyForm(e.target) });
-    showToast('Exemplár pridaný');
-    openWorkModal(work.id, onChanged);
-    onChanged?.();
+  document.getElementById('detail-add-copy-btn').onclick = () => {
+    openCopyEditModal(work, null, refresh);
   };
-
-  document.getElementById('modal-edit-work-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    await api.updateWork(work.id, Object.fromEntries(fd.entries()));
-    showToast('Dielo uložené');
-    openWorkModal(work.id, onChanged);
-    onChanged?.();
-  };
-
-  document.getElementById('modal-delete-work').onclick = async () => {
-    if (!confirm(`Naozaj zmazať dielo "${work.title}" aj so všetkými exemplármi?`)) return;
-    await api.deleteWork(work.id);
-    showToast('Dielo zmazané');
-    closeModal();
-    onChanged?.();
-  };
-}
-
-export function copyFormFields(c = {}) {
-  const status = c.status || 'owned';
-  return `
-    <div class="form-grid">
-      <div>
-        <label>Stav</label>
-        <select name="status">
-          ${Object.entries(STATUS_LABELS).map(([k, v]) => `<option value="${k}" ${k === status ? 'selected' : ''}>${v}</option>`).join('')}
-        </select>
-      </div>
-      <div><label>Edícia / vydanie</label><input name="edition_label" type="text" placeholder="napr. EN 1980, CZ 2022" value="${esc(c.edition_label || '')}"></div>
-      <div>
-        <label>Jazyk</label>
-        <select name="language">
-          ${['SK', 'CZ', 'EN', 'OTHER'].map((l) => `<option value="${l}" ${(c.language || 'SK') === l ? 'selected' : ''}>${l}</option>`).join('')}
-        </select>
-      </div>
-      <div><label>Väzba</label><input name="binding" type="text" placeholder="PB, HB, komiks, box" value="${esc(c.binding || '')}"></div>
-      <div><label>Stav knihy</label><input name="condition" type="text" placeholder="nová, výborná, dobrá" value="${esc(c.condition || '')}"></div>
-      <div><label>Zdroj</label><input name="source" type="text" placeholder="Vinted, Knihobot, Darček" value="${esc(c.source || '')}"></div>
-      <div><label>Cena (€)</label><input name="price_eur" type="number" step="0.01" value="${esc(c.price_eur ?? '')}"></div>
-      <div><label>Poloha</label><input name="location" type="text" placeholder="Obývačka, Spálňa, Brian, Tia" value="${esc(c.location || '')}"></div>
-      <div><label>Požičané komu</label><input name="lent_to" type="text" value="${esc(c.lent_to || '')}"></div>
-      <div><label>ISBN</label><input name="isbn" type="text" inputmode="numeric" placeholder="978…" value="${esc(c.isbn || '')}"></div>
-    </div>
-    <div class="row">
-      <label class="toggle-label"><input type="checkbox" name="is_public_vechsl" ${c.is_public_vechsl ? 'checked' : ''}> Zobraziť verejne (Vechsl)</label>
-      <label class="toggle-label"><input type="checkbox" name="is_public_wishlist" ${c.is_public_wishlist ? 'checked' : ''}> Zobraziť verejne (Wishlist)</label>
-    </div>
-    <div class="form-grid">
-      <div><label>Verejná poznámka</label><input name="public_note" type="text" value="${esc(c.public_note || '')}"></div>
-      <div><label>Súkromná poznámka</label><input name="private_note" type="text" value="${esc(c.private_note || '')}"></div>
-    </div>
-  `;
-}
-
-export function readCopyForm(form) {
-  const fd = new FormData(form);
-  const data = Object.fromEntries(fd.entries());
-  data.is_public_vechsl = form.querySelector('[name="is_public_vechsl"]')?.checked ? 1 : 0;
-  data.is_public_wishlist = form.querySelector('[name="is_public_wishlist"]')?.checked ? 1 : 0;
-  return data;
 }

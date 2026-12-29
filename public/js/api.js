@@ -24,10 +24,12 @@ export const api = {
     return request(`/api/works${suffix}`);
   },
   getWork: (id) => request(`/api/works/${id}`),
-  checkDuplicate: (title, author = '', originalTitle = '') => {
-    const qs = new URLSearchParams({ title });
+  checkDuplicate: (title, author = '', originalTitle = '', isbn = '') => {
+    const qs = new URLSearchParams();
+    if (title) qs.set('title', title);
     if (author) qs.set('author', author);
     if (originalTitle) qs.set('original_title', originalTitle);
+    if (isbn) qs.set('isbn', isbn);
     return request(`/api/works/check-duplicate?${qs}`);
   },
   createWork: (data) => request('/api/works', { method: 'POST', body: JSON.stringify(data) }),
@@ -36,6 +38,7 @@ export const api = {
 
   createCopy: (data) => request('/api/copies', { method: 'POST', body: JSON.stringify(data) }),
   updateCopy: (id, data) => request(`/api/copies/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  patchCopy: (id, data) => request(`/api/copies/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
   deleteCopy: (id) => request(`/api/copies/${id}`, { method: 'DELETE' }),
 
   updateReading: (workId, reader, data) =>
@@ -68,6 +71,19 @@ export const api = {
     return data;
   },
   deleteCover: (workId) => request(`/api/works/${workId}/cover`, { method: 'DELETE' }),
+
+  autoCopyCover: (copyId) => request(`/api/copies/${copyId}/cover-auto`, { method: 'POST' }),
+  uploadCopyCover: async (copyId, blob) => {
+    const res = await fetch(`/api/copies/${copyId}/cover-upload`, {
+      method: 'POST',
+      headers: { 'content-type': blob.type || 'image/webp' },
+      body: blob,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
+  },
+  deleteCopyCover: (copyId) => request(`/api/copies/${copyId}/cover`, { method: 'DELETE' }),
 
   getPublicShowcase: () => request('/api/public/showcase'),
 };

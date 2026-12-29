@@ -1,6 +1,6 @@
-import { api } from '../api.js';
-import { openWorkModal } from '../modals.js';
-import { esc, renderCopyBadge, showToast } from '../utils.js';
+import { api } from '../api.js?v=4';
+import { openWorkModal } from '../modals.js?v=4';
+import { esc, renderCopyBadge, showToast } from '../utils.js?v=4';
 
 export function renderVechslView(root) {
   root.innerHTML = `

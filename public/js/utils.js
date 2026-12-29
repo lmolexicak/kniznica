@@ -15,6 +15,94 @@ export const READING_LABELS = {
   read: 'Prečítané',
 };
 
+export const WORK_SORT_OPTIONS = [
+  { value: 'author', label: 'Podľa autora' },
+  { value: 'series', label: 'Podľa série' },
+  { value: 'title', label: 'Názov A–Z' },
+  { value: 'newest', label: 'Najnovšie' },
+];
+
+export const VALID_WORK_SORTS = WORK_SORT_OPTIONS.map((o) => o.value);
+
+export function formatBookCount(n) {
+  const num = Number(n) || 0;
+  if (num === 1) return '1 kniha';
+  if (num >= 2 && num <= 4) return `${num} knihy`;
+  return `${num} kníh`;
+}
+
+export function getSavedSort(storageKey, defaultValue, validValues) {
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (saved && validValues.includes(saved)) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return defaultValue;
+}
+
+export function saveSort(storageKey, value) {
+  try {
+    localStorage.setItem(storageKey, value);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getWorkGroupInfo(work, sort) {
+  if (sort === 'author') {
+    const trimmed = String(work?.author || '').trim();
+    return {
+      key: trimmed ? trimmed.toLowerCase() : '__none__',
+      label: trimmed || 'Bez autora',
+      authorFilter: trimmed || '__none__',
+    };
+  }
+  if (sort === 'series') {
+    const name = String(work?.series_name || '').trim();
+    return {
+      key: work?.series_id != null ? String(work.series_id) : '__standalone__',
+      label: name || 'Samostatné knihy',
+      authorFilter: null,
+    };
+  }
+  return null;
+}
+
+export function renderGroupHeader(group) {
+  const inner = group.authorFilter
+    ? `<button type="button" class="group-header-btn" data-filter-author="${esc(group.authorFilter)}" title="Zobraziť všetky knihy autora">${esc(group.label)}</button>`
+    : `<span class="group-header-label">${esc(group.label)}</span>`;
+  return `<div class="list-group-header" data-group-key="${esc(group.key)}">${inner}</div>`;
+}
+
+export function renderGroupedItems(works, sort, renderItemFn, initialGroupKey = null) {
+  let lastKey = initialGroupKey;
+  const chunks = [];
+  for (const w of works) {
+    const group = getWorkGroupInfo(w, sort);
+    if (group && group.key !== lastKey) {
+      chunks.push(renderGroupHeader(group));
+      lastKey = group.key;
+    }
+    chunks.push(renderItemFn(w));
+  }
+  return { html: chunks.join(''), lastGroupKey: lastKey };
+}
+
+export function renderActiveAuthorChip(authorFilter) {
+  if (!authorFilter) return '';
+  const label = authorFilter === '__none__' ? 'Bez autora' : authorFilter;
+  return `
+    <div class="active-filters">
+      <span class="active-filter-chip">
+        <span>Autor: <strong>${esc(label)}</strong></span>
+        <button type="button" class="active-filter-clear" data-clear-author aria-label="Zrušiť filter autora">×</button>
+      </span>
+    </div>
+  `;
+}
+
 export function esc(str) {
   if (str === null || str === undefined) return '';
   return String(str)
@@ -32,6 +120,47 @@ export function renderOwnerDots(ownerTags) {
     .join('');
 }
 
+export function renderOwnerSelector(ownerTags = 'M', name = 'owner_tags') {
+  const selected = new Set(
+    String(ownerTags || 'M')
+      .split(',')
+      .map((s) => s.trim().toUpperCase())
+      .filter((o) => OWNERS.includes(o))
+  );
+  if (!selected.size) selected.add('M');
+  return `
+    <div class="owner-selector" data-owner-selector="${esc(name)}">
+      <input type="hidden" name="${esc(name)}" value="${esc([...selected].join(','))}">
+      <div class="chip-group">
+        ${OWNERS.map((o) => `
+          <button type="button" class="owner-chip ${selected.has(o) ? 'active' : ''}" data-owner="${o}" data-owner-toggle="${o}" aria-pressed="${selected.has(o) ? 'true' : 'false'}">${o}</button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+export function bindOwnerSelectors(container) {
+  if (!container) return;
+  container.querySelectorAll('[data-owner-selector]').forEach((wrap) => {
+    const hidden = wrap.querySelector('input[type="hidden"]');
+    const buttons = [...wrap.querySelectorAll('[data-owner-toggle]')];
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const isActive = btn.classList.contains('active');
+        const activeCount = buttons.filter((b) => b.classList.contains('active')).length;
+        if (isActive && activeCount <= 1) return;
+        btn.classList.toggle('active', !isActive);
+        btn.setAttribute('aria-pressed', String(!isActive));
+        const next = buttons
+          .filter((b) => b.classList.contains('active'))
+          .map((b) => b.dataset.ownerToggle);
+        if (hidden) hidden.value = next.join(',');
+      });
+    });
+  });
+}
+
 export function renderCopyBadge(c) {
   if (!c) return '';
   const statusKey = c.status || 'owned';
@@ -43,16 +172,35 @@ export function renderCopyBadge(c) {
   return `<span class="badge badge-${esc(statusKey)}">${esc(parts.join(' · '))}</span>`;
 }
 
-export function buildBazaarLinks(title, author = '') {
-  const query = [title, author].filter(Boolean).join(' ').trim();
+export function buildSearchQuery(work) {
+  const title = String(work?.title || '').trim();
+  const author = String(work?.author || '').trim();
+  if (!author || author.toLowerCase() === 'viac autorov') {
+    return title;
+  }
+  const surname = author.split(/\s+/).pop() || '';
+  return [title, surname].filter(Boolean).join(' ').trim();
+}
+
+export function toBazosSlug(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function buildBazaarLinks(work) {
+  const query = buildSearchQuery(work);
   const q = encodeURIComponent(query);
   return [
+    { name: 'Gorila', url: `https://www.gorila.sk/vyhladavanie?q=${q}` },
+    { name: 'Bookbot', url: `https://bookbot.sk/p/q/${q}/language/1_2_3` },
+    { name: 'Bazoš', url: `https://knihy.bazos.sk/inzeraty/${toBazosSlug(query)}/` },
     { name: 'Vinted', url: `https://www.vinted.sk/catalog?search_text=${q}` },
-    { name: 'Knihobot', url: `https://knihobot.sk/vyhledavani?q=${q}` },
-    { name: 'Restorio', url: `https://www.restorio.sk/vyhladavanie?q=${q}` },
-    { name: 'Antikvariátik', url: `https://www.antikvariatik.sk/vyhladavanie?q=${q}` },
-    { name: 'Bazoš', url: `https://knihy.bazos.sk/?hledat=${q}` },
-    { name: 'Databazeknih', url: `https://www.databazeknih.cz/search?q=${q}` },
+    { name: 'Databazeknih', url: `https://www.databazeknih.cz/vyhledavani/knihy?q=${q}` },
+    { name: 'Restorio', url: 'https://www.restorio.sk/', copyQuery: query },
   ];
 }
 
@@ -72,21 +220,27 @@ export function initThemeToggle() {
   const initial = saved || (prefersDark ? 'dark' : 'light');
   applyTheme(initial);
 
-  const btn = document.getElementById('theme-toggle');
-  if (btn) {
-    btn.addEventListener('click', () => {
-      const current = document.documentElement.getAttribute('data-theme') || 'light';
-      const next = current === 'dark' ? 'light' : 'dark';
-      applyTheme(next);
-      localStorage.setItem('kniznica_theme', next);
-    });
-  }
+  const toggle = () => {
+    const current = document.documentElement.getAttribute('data-theme') || 'light';
+    const next = current === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    localStorage.setItem('kniznica_theme', next);
+  };
+
+  document.getElementById('theme-toggle')?.addEventListener('click', toggle);
+  document.getElementById('menu-theme-toggle')?.addEventListener('click', toggle);
 }
 
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   const btn = document.getElementById('theme-toggle');
   if (btn) btn.textContent = theme === 'dark' ? '☀️' : '🌙';
+  const menuBtn = document.getElementById('menu-theme-toggle');
+  if (menuBtn) {
+    menuBtn.innerHTML = theme === 'dark'
+      ? '<span class="menu-item-icon">☀️</span><span>Svetlý režim</span>'
+      : '<span class="menu-item-icon">🌙</span><span>Tmavý režim</span>';
+  }
 }
 
 export function debounce(fn, ms = 300) {
@@ -123,14 +277,15 @@ export function coverAssetUrl(key) {
   return `/assets/covers/${String(key).split('/').map(encodeURIComponent).join('/')}`;
 }
 
-export function renderCover(work, { size = 'md', ghost = false } = {}) {
+export function renderCover(work, { size = 'md', ghost = false, coverKey } = {}) {
   const classes = ['book-cover', `book-cover-${size}`];
   if (ghost) classes.push('is-ghost');
 
-  if (work?.cover_r2_key) {
+  const key = coverKey !== undefined ? coverKey : (work?.display_cover_r2_key || work?.cover_r2_key);
+  if (key) {
     return `
       <div class="${classes.join(' ')}">
-        <img src="${esc(coverAssetUrl(work.cover_r2_key))}" alt="" loading="lazy">
+        <img src="${esc(coverAssetUrl(key))}" alt="" loading="lazy">
       </div>
     `;
   }
