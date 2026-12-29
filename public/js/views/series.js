@@ -11,7 +11,7 @@ import {
   saveSort,
   showToast,
 } from '../utils.js?v=4';
-import { renderSeriesDetailView } from './seriesDetail.js?v=5';
+import { renderSeriesDetailView } from './seriesDetail.js?v=6';
 
 const SERIES_SORT_OPTIONS = [
   { value: 'name', label: 'Názov A–Z' },
@@ -140,7 +140,7 @@ function buildSeriesSections(series, sort) {
   }));
 }
 
-export function renderSeriesView(root, state) {
+export function renderSeriesView(root, state, navigate) {
   const viewToken = state.viewToken;
   let selectedSeriesId = state.openSeriesId || null;
   state.openSeriesId = null;
@@ -171,6 +171,10 @@ export function renderSeriesView(root, state) {
       onBack: closeDetailUi,
       onMutated: () => {
         listDirty = true;
+      },
+      onAddToSeries: (prefill) => {
+        state.addPrefill = prefill;
+        navigate?.('add');
       },
     });
     pushBackLayer('series-detail', closeDetailUi);

@@ -1205,7 +1205,9 @@ label {
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  word-break: break-word;
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: auto;
 }
 .book-cover-lg .book-cover-title,
 .book-cover-fill .book-cover-title {
@@ -1242,6 +1244,12 @@ label {
 }
 .modal-backdrop-sub {
   z-index: 70;
+}
+.modal-backdrop-scanner {
+  z-index: 80;
+}
+.scanner-modal-box {
+  max-width: 460px;
 }
 .modal-backdrop.open {
   display: flex;
@@ -1463,6 +1471,26 @@ label {
 .isbn-bar input {
   flex: 1 1 160px;
   min-width: 140px;
+}
+.isbn-input-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.isbn-input-row input {
+  flex: 1;
+  min-width: 0;
+}
+.isbn-input-row .btn-icon {
+  flex-shrink: 0;
+  padding: 0.42rem 0.52rem;
+  line-height: 1.1;
+}
+.isbn-cover-notice {
+  font-size: 0.78rem;
+  color: var(--accent);
+  font-weight: 500;
+  line-height: 1.3;
 }
 .isbn-preview {
   display: flex;

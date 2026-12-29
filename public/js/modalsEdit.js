@@ -1,6 +1,7 @@
 import { api } from './api.js?v=4';
 import { popBackLayer, pushBackLayer } from './backStack.js';
-import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=4';
+import { isIsbnScannerSupported, openIsbnScanner } from './isbnScanner.js?v=6';
+import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=6';
 import {
   STATUS_LABELS,
   bindOwnerSelectors,
@@ -16,8 +17,9 @@ const subBox = () => document.getElementById('submodal-box');
 const primaryBackdrop = () => document.getElementById('modal-backdrop');
 const primaryBox = () => document.getElementById('modal-box');
 
-export function copyFormFields(c = {}) {
+export function copyFormFields(c = {}, { withIsbnActions = false } = {}) {
   const status = c.status || 'owned';
+  const canScan = withIsbnActions && isIsbnScannerSupported();
   return `
     <div class="form-grid">
       <div>
@@ -34,7 +36,16 @@ export function copyFormFields(c = {}) {
         </select>
       </div>
       <div><label>Väzba</label><input name="binding" type="text" placeholder="PB, HB, komiks, box" value="${esc(c.binding || '')}"></div>
-      <div><label>ISBN</label><input name="isbn" type="text" inputmode="numeric" placeholder="978…" value="${esc(c.isbn || '')}"></div>
+      <div>
+        <label>ISBN</label>
+        ${withIsbnActions ? `
+          <div class="isbn-input-row">
+            <input name="isbn" type="text" inputmode="numeric" placeholder="978…" value="${esc(c.isbn || '')}">
+            <button type="button" id="copy-isbn-search" class="btn btn-sm btn-icon" title="Hľadať podľa ISBN" aria-label="Hľadať podľa ISBN">🔍</button>
+            ${canScan ? `<button type="button" id="copy-isbn-scan" class="btn btn-sm btn-icon" title="Skenovať ISBN" aria-label="Skenovať ISBN">📷</button>` : ''}
+          </div>
+        ` : `<input name="isbn" type="text" inputmode="numeric" placeholder="978…" value="${esc(c.isbn || '')}">`}
+      </div>
       <div><label>Stav knihy</label><input name="condition" type="text" placeholder="nová, výborná, dobrá" value="${esc(c.condition || '')}"></div>
       <div><label>Zdroj</label><input name="source" type="text" placeholder="Vinted, Knihobot, Darček" value="${esc(c.source || '')}"></div>
       <div><label>Cena (€)</label><input name="price_eur" type="number" step="0.01" value="${esc(c.price_eur ?? '')}"></div>
@@ -67,49 +78,55 @@ function closeSubModal(layerId) {
 export function openCopyEditModal(work, copy, onSaved) {
   const isEdit = Boolean(copy);
   const layerId = 'copy-edit-modal';
+  let pendingCoverUrl = null;
+  let langManuallyChanged = false;
 
-  function render(currentCopy) {
-    subBox().innerHTML = `
-      <div class="detail-topbar">
-        <div class="detail-topbar-left">
-          <button id="sub-back-btn" class="icon-btn" type="button" aria-label="Späť">←</button>
-          <span class="detail-topbar-title">${isEdit ? 'Upraviť exemplár' : 'Nové vydanie / exemplár'}</span>
-        </div>
-        ${isEdit ? `<button id="sub-del-copy" class="btn btn-sm btn-danger" type="button">Zmazať</button>` : ''}
-      </div>
+  function renderCoverSection(currentCopy) {
+    const coverContainer = document.getElementById('copy-cover-section');
+    if (!coverContainer) return;
 
-      <div class="stack">
-        ${isEdit ? `
-          <div class="cover-editor">
-            ${renderCover(
-              { title: currentCopy.edition_label || work.title, author: work.author, series_name: work.series_name },
-              { size: 'md', coverKey: currentCopy.cover_r2_key || null }
-            )}
-            <div class="stack" style="flex:1;gap:0.4rem;">
-              <div class="section-heading" style="margin:0;">Obálka tohto exemplára</div>
-              <div class="row">
-                <button type="button" class="btn btn-sm" id="copy-cover-auto">Nájsť automaticky</button>
-                <button type="button" class="btn btn-sm" id="copy-cover-upload-btn">Odfotiť / Nahrať fotku</button>
-                <input type="file" id="copy-cover-file" accept="image/*" style="display:none;">
-                ${currentCopy.cover_r2_key ? `<button type="button" class="btn btn-sm btn-danger" id="copy-cover-delete">Odstrániť</button>` : ''}
-              </div>
-              <div class="muted" style="font-size:0.75rem;">Fotka sa zmenší na max. 400 px šírku.</div>
+    if (!isEdit && !pendingCoverUrl) {
+      coverContainer.innerHTML = '';
+      return;
+    }
+
+    const coverPreviewHtml = pendingCoverUrl
+      ? `<div class="book-cover book-cover-md"><img src="${esc(pendingCoverUrl)}" alt=""></div>`
+      : renderCover(
+          { title: currentCopy.edition_label || work.title, author: work.author, series_name: work.series_name },
+          { size: 'md', coverKey: currentCopy.cover_r2_key || null }
+        );
+
+    coverContainer.innerHTML = `
+      <div class="cover-editor">
+        ${coverPreviewHtml}
+        <div class="stack" style="flex:1;gap:0.4rem;">
+          <div class="section-heading" style="margin:0;">Obálka tohto exemplára</div>
+          ${pendingCoverUrl ? `
+            <div class="isbn-cover-notice">Nájdená obálka z ISBN – uloží sa po kliknutí na ${isEdit ? 'Uložiť zmeny' : 'Pridať exemplár'}</div>
+            <div class="row">
+              <button type="button" class="btn btn-sm" id="copy-cover-cancel-pending">Zrušiť túto obálku</button>
             </div>
-          </div>
-        ` : ''}
-
-        <form id="sub-copy-form" class="stack">
-          ${copyFormFields(currentCopy || { status: 'owned', language: 'SK' })}
-          <div class="row-between">
-            <button type="button" class="btn btn-sm" id="sub-cancel-btn">Zrušiť</button>
-            <button type="submit" class="btn btn-primary">${isEdit ? 'Uložiť zmeny' : 'Pridať exemplár'}</button>
-          </div>
-        </form>
+          ` : `
+            <div class="row">
+              <button type="button" class="btn btn-sm" id="copy-cover-auto">Nájsť automaticky</button>
+              <button type="button" class="btn btn-sm" id="copy-cover-upload-btn">Odfotiť / Nahrať fotku</button>
+              <input type="file" id="copy-cover-file" accept="image/*" style="display:none;">
+              ${currentCopy.cover_r2_key ? `<button type="button" class="btn btn-sm btn-danger" id="copy-cover-delete">Odstrániť</button>` : ''}
+            </div>
+            <div class="muted" style="font-size:0.75rem;">Fotka sa zmenší na max. 400 px šírku.</div>
+          `}
+        </div>
       </div>
     `;
 
-    document.getElementById('sub-back-btn').onclick = () => closeSubModal(layerId);
-    document.getElementById('sub-cancel-btn').onclick = () => closeSubModal(layerId);
+    if (pendingCoverUrl) {
+      document.getElementById('copy-cover-cancel-pending').onclick = () => {
+        pendingCoverUrl = null;
+        renderCoverSection(currentCopy);
+      };
+      return;
+    }
 
     if (isEdit) {
       const autoBtn = document.getElementById('copy-cover-auto');
@@ -120,7 +137,8 @@ export function openCopyEditModal(work, copy, onSaved) {
           const res = await api.autoCopyCover(currentCopy.id);
           if (res.found) {
             showToast('Obálka exemplára uložená');
-            render({ ...currentCopy, cover_r2_key: res.cover_r2_key });
+            currentCopy = { ...currentCopy, cover_r2_key: res.cover_r2_key };
+            renderCoverSection(currentCopy);
             onSaved?.();
           } else {
             showToast(res.message || 'Obálka sa nenašla');
@@ -146,7 +164,8 @@ export function openCopyEditModal(work, copy, onSaved) {
           const blob = await resizeImageForUpload(file, 400, 0.82);
           const res = await api.uploadCopyCover(currentCopy.id, blob);
           showToast('Obálka nahratá');
-          render({ ...currentCopy, cover_r2_key: res.cover_r2_key });
+          currentCopy = { ...currentCopy, cover_r2_key: res.cover_r2_key };
+          renderCoverSection(currentCopy);
           onSaved?.();
         } catch (e) {
           showToast(e?.message || 'Chyba pri nahrávaní obálky');
@@ -163,14 +182,115 @@ export function openCopyEditModal(work, copy, onSaved) {
         try {
           await api.deleteCopyCover(currentCopy.id);
           showToast('Obálka odstránená');
-          render({ ...currentCopy, cover_r2_key: null });
+          currentCopy = { ...currentCopy, cover_r2_key: null };
+          renderCoverSection(currentCopy);
           onSaved?.();
         } catch (err) {
           showToast(err?.message || 'Chyba pri odstraňovaní');
           e.currentTarget.disabled = false;
         }
       });
+    }
+  }
 
+  function render(currentCopy) {
+    subBox().innerHTML = `
+      <div class="detail-topbar">
+        <div class="detail-topbar-left">
+          <button id="sub-back-btn" class="icon-btn" type="button" aria-label="Späť">←</button>
+          <span class="detail-topbar-title">${isEdit ? 'Upraviť exemplár' : 'Nové vydanie / exemplár'}</span>
+        </div>
+        ${isEdit ? `<button id="sub-del-copy" class="btn btn-sm btn-danger" type="button">Zmazať</button>` : ''}
+      </div>
+
+      <div class="stack">
+        <div id="copy-cover-section"></div>
+
+        <form id="sub-copy-form" class="stack">
+          ${copyFormFields(currentCopy || { status: 'owned', language: 'SK' }, { withIsbnActions: true })}
+          <div class="row-between">
+            <button type="button" class="btn btn-sm" id="sub-cancel-btn">Zrušiť</button>
+            <button type="submit" class="btn btn-primary" id="sub-save-btn">${isEdit ? 'Uložiť zmeny' : 'Pridať exemplár'}</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    renderCoverSection(currentCopy);
+
+    document.getElementById('sub-back-btn').onclick = () => closeSubModal(layerId);
+    document.getElementById('sub-cancel-btn').onclick = () => closeSubModal(layerId);
+
+    const form = document.getElementById('sub-copy-form');
+    const isbnInput = form.querySelector('[name="isbn"]');
+    const editionInput = form.querySelector('[name="edition_label"]');
+    const langSelect = form.querySelector('[name="language"]');
+    const isbnSearchBtn = document.getElementById('copy-isbn-search');
+    const isbnScanBtn = document.getElementById('copy-isbn-scan');
+
+    langSelect?.addEventListener('change', () => {
+      langManuallyChanged = true;
+    });
+
+    async function doCopyIsbnLookup(raw) {
+      const val = String(raw ?? isbnInput?.value ?? '').trim();
+      if (!val) {
+        showToast('Zadaj ISBN číslo');
+        return;
+      }
+      if (isbnSearchBtn) {
+        isbnSearchBtn.disabled = true;
+        isbnSearchBtn.textContent = '…';
+      }
+      if (isbnScanBtn) isbnScanBtn.disabled = true;
+      try {
+        const data = await api.lookupIsbn(val);
+        if (!data.found) {
+          showToast('Pre toto ISBN sa nenašli údaje');
+          return;
+        }
+        if (data.edition_label && editionInput && !editionInput.value.trim()) {
+          editionInput.value = data.edition_label;
+        }
+        const hadLanguage = Boolean(String(currentCopy?.language || '').trim());
+        if (
+          data.language
+          && langSelect
+          && !hadLanguage
+          && !langManuallyChanged
+          && ['SK', 'CZ', 'EN', 'OTHER'].includes(data.language)
+        ) {
+          langSelect.value = data.language;
+        }
+        if (data.cover_url) {
+          pendingCoverUrl = data.cover_url;
+          renderCoverSection(currentCopy);
+        }
+        showToast(data.cover_url ? 'Údaje a obálka z ISBN načítané' : 'Údaje z ISBN načítané');
+      } catch (e) {
+        showToast(e?.message || 'Pre toto ISBN sa nenašli údaje');
+      } finally {
+        if (isbnSearchBtn) {
+          isbnSearchBtn.disabled = false;
+          isbnSearchBtn.textContent = '🔍';
+        }
+        if (isbnScanBtn) isbnScanBtn.disabled = false;
+      }
+    }
+
+    if (isbnSearchBtn) {
+      isbnSearchBtn.onclick = () => doCopyIsbnLookup();
+    }
+    if (isbnScanBtn) {
+      isbnScanBtn.onclick = () => {
+        openIsbnScanner((code) => {
+          if (isbnInput) isbnInput.value = code;
+          doCopyIsbnLookup(code);
+        });
+      };
+    }
+
+    if (isEdit) {
       document.getElementById('sub-del-copy').onclick = async () => {
         if (!confirm('Zmazať tento exemplár?')) return;
         await api.deleteCopy(currentCopy.id);
@@ -180,18 +300,32 @@ export function openCopyEditModal(work, copy, onSaved) {
       };
     }
 
-    document.getElementById('sub-copy-form').onsubmit = async (e) => {
+    form.onsubmit = async (e) => {
       e.preventDefault();
-      const payload = readCopyForm(e.target);
-      if (isEdit) {
-        await api.updateCopy(currentCopy.id, payload);
-        showToast('Exemplár aktualizovaný');
-      } else {
-        await api.createCopy({ work_id: work.id, ...payload });
-        showToast('Exemplár pridaný');
+      const saveBtn = document.getElementById('sub-save-btn');
+      const origText = saveBtn.textContent;
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Ukladám…';
+      try {
+        const payload = readCopyForm(e.target);
+        if (pendingCoverUrl) {
+          payload.cover_url = pendingCoverUrl;
+          payload.replace_cover = true;
+        }
+        if (isEdit) {
+          const res = await api.updateCopy(currentCopy.id, payload);
+          showToast(res.cover_updated ? 'Exemplár aj obálka uložené' : 'Exemplár aktualizovaný');
+        } else {
+          const res = await api.createCopy({ work_id: work.id, ...payload });
+          showToast(res.cover_updated ? 'Exemplár pridaný aj s obálkou' : 'Exemplár pridaný');
+        }
+        closeSubModal(layerId);
+        onSaved?.();
+      } catch (err) {
+        showToast(err?.message || 'Chyba pri ukladaní exemplára');
+        saveBtn.disabled = false;
+        saveBtn.textContent = origText;
       }
-      closeSubModal(layerId);
-      onSaved?.();
     };
   }
 

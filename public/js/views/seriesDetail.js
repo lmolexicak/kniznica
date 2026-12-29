@@ -1,6 +1,6 @@
 import { api } from '../api.js?v=4';
 import { popBackLayer } from '../backStack.js';
-import { openWorkModal } from '../modals.js?v=4';
+import { openWorkModal } from '../modals.js?v=6';
 import { esc, renderCover, renderOwnerDots, showToast } from '../utils.js?v=4';
 
 function buildEditionChips(works) {
@@ -80,6 +80,7 @@ export function renderSeriesDetailView({
   initialEditionFilter = null,
   onBack,
   onMutated,
+  onAddToSeries,
 }) {
   let detailFilter = 'all';
   let editionFilter = initialEditionFilter && initialEditionFilter.type !== 'all'
@@ -140,8 +141,12 @@ export function renderSeriesDetailView({
         <div class="menu-wrap">
           <button id="series-more-btn" class="icon-btn" type="button" aria-label="Ďalšie akcie" aria-haspopup="menu" aria-expanded="false">⋮</button>
           <div id="series-more-menu" class="topbar-menu" role="menu">
-            <button id="series-gen-slots-toggle" class="menu-item" type="button" role="menuitem">
+            <button id="series-add-book-btn" class="menu-item" type="button" role="menuitem">
               <span class="menu-item-icon">+</span>
+              <span>Pridať knihu do série</span>
+            </button>
+            <button id="series-gen-slots-toggle" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-icon">▤</span>
               <span>Vygenerovať chýbajúce sloty (1..N)</span>
             </button>
             <button id="delete-series-btn" class="menu-item menu-item-danger" type="button" role="menuitem">
@@ -247,6 +252,20 @@ export function renderSeriesDetailView({
       } else {
         closeMoreMenu();
       }
+    };
+
+    document.getElementById('series-add-book-btn').onclick = () => {
+      closeMoreMenu();
+      const orders = works
+        .map((w) => Number(w.series_order))
+        .filter((n) => Number.isFinite(n));
+      const nextOrder = orders.length ? Math.max(...orders) + 1 : 1;
+      onAddToSeries?.({
+        series_id: series.id,
+        author: series.default_author || '',
+        series_order: nextOrder,
+        owner_tags: series.owner_tags || '',
+      });
     };
 
     document.getElementById('series-gen-slots-toggle').onclick = () => {

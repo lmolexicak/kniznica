@@ -1,5 +1,5 @@
 import { api } from '../api.js?v=4';
-import { openWorkModal } from '../modals.js?v=4';
+import { openWorkModal } from '../modals.js?v=6';
 import {
   OWNERS,
   VALID_WORK_SORTS,

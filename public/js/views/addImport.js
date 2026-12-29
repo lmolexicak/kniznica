@@ -1,6 +1,6 @@
 import { api } from '../api.js?v=4';
-import { popBackLayer, pushBackLayer } from '../backStack.js';
-import { readCopyForm } from '../modalsEdit.js?v=4';
+import { closeIsbnScanner, isIsbnScannerSupported, openIsbnScanner } from '../isbnScanner.js?v=6';
+import { readCopyForm } from '../modalsEdit.js?v=6';
 import {
   bindOwnerSelectors,
   debounce,
@@ -17,14 +17,17 @@ function cleanIsbnLocal(raw) {
 
 export async function renderAddImportView(root, state) {
   const { series } = await api.listSeries();
+  const prefill = state.addPrefill || null;
+  state.addPrefill = null;
+
   let pendingCoverUrl = null;
   let lastDupMatches = [];
-  let activeStream = null;
-  let scanTimer = null;
 
-  const canScan = typeof window !== 'undefined'
-    && 'BarcodeDetector' in window
-    && Boolean(navigator.mediaDevices?.getUserMedia);
+  const canScan = isIsbnScannerSupported();
+  const prefillSeriesId = prefill?.series_id ? Number(prefill.series_id) : null;
+  const prefillAuthor = prefill?.author || '';
+  const prefillOrder = prefill?.series_order ?? '';
+  const prefillOwners = prefill?.owner_tags || state.owner || 'M';
 
   root.innerHTML = `
     <div class="stack">
@@ -35,32 +38,24 @@ export async function renderAddImportView(root, state) {
           ${canScan ? `<button id="btn-isbn-scan" class="btn btn-sm" type="button">📷 Skenovať kód</button>` : ''}
         </div>
 
-        <div id="isbn-scanner-box" class="scanner-box" style="display:none;">
-          <video id="isbn-scanner-video" autoplay playsinline muted></video>
-          <div class="row-between" style="margin-top:0.45rem;">
-            <span class="muted">Namier kameru na čiarový kód ISBN…</span>
-            <button id="btn-isbn-scan-stop" class="btn btn-sm" type="button">Zrušiť</button>
-          </div>
-        </div>
-
         <div id="isbn-cover-preview"></div>
         <div id="dup-warning-box"></div>
 
         <form id="quick-add-form" class="stack">
           <div class="form-grid">
             <div><label>Názov knihy *</label><input id="qa-title" name="title" type="text" required placeholder="napr. Farba mágie"></div>
-            <div><label>Autor</label><input id="qa-author" name="author" type="text" placeholder="napr. Terry Pratchett"></div>
+            <div><label>Autor</label><input id="qa-author" name="author" type="text" placeholder="napr. Terry Pratchett" value="${esc(prefillAuthor)}"></div>
             <div>
               <label>Séria</label>
               <select name="series_id">
                 <option value="">— Bez série —</option>
-                ${series.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}
+                ${series.map((s) => `<option value="${s.id}" ${s.id === prefillSeriesId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
               </select>
             </div>
-            <div><label>Poradie v sérii</label><input name="series_order" type="number" step="0.5" placeholder="1"></div>
+            <div><label>Poradie v sérii</label><input name="series_order" type="number" step="0.5" placeholder="1" value="${esc(prefillOrder)}"></div>
             <div>
               <label>Vlastníci</label>
-              ${renderOwnerSelector(state.owner || 'M', 'owner_tags')}
+              ${renderOwnerSelector(prefillOwners, 'owner_tags')}
             </div>
             <div>
               <label>Stav</label>
@@ -127,8 +122,6 @@ export async function renderAddImportView(root, state) {
   const isbnInput = document.getElementById('qa-isbn-lookup');
   const isbnSearchBtn = document.getElementById('btn-isbn-search');
   const isbnCoverBox = document.getElementById('isbn-cover-preview');
-  const scannerBox = document.getElementById('isbn-scanner-box');
-  const scannerVideo = document.getElementById('isbn-scanner-video');
 
   function renderPendingCover() {
     if (!pendingCoverUrl) {
@@ -304,23 +297,6 @@ export async function renderAddImportView(root, state) {
     });
   }
 
-  function stopScannerUi() {
-    if (scanTimer) {
-      clearInterval(scanTimer);
-      scanTimer = null;
-    }
-    if (activeStream) {
-      activeStream.getTracks().forEach((t) => t.stop());
-      activeStream = null;
-    }
-    if (scannerVideo) scannerVideo.srcObject = null;
-    if (scannerBox) scannerBox.style.display = 'none';
-  }
-
-  function closeScanner() {
-    if (!popBackLayer('isbn-scanner')) stopScannerUi();
-  }
-
   async function runDuplicateCheck() {
     const title = titleEl.value.trim();
     const orig = origEl?.value.trim() || '';
@@ -385,41 +361,11 @@ export async function renderAddImportView(root, state) {
 
   const scanBtn = document.getElementById('btn-isbn-scan');
   if (scanBtn) {
-    document.getElementById('btn-isbn-scan-stop').onclick = closeScanner;
-    scanBtn.onclick = async () => {
-      if (activeStream) {
-        closeScanner();
-        return;
-      }
-      try {
-        const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8'] });
-        activeStream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
-          audio: false,
-        });
-        scannerVideo.srcObject = activeStream;
-        scannerBox.style.display = 'block';
-        await scannerVideo.play();
-        pushBackLayer('isbn-scanner', stopScannerUi);
-
-        scanTimer = setInterval(async () => {
-          if (!activeStream || scannerVideo.readyState < 2) return;
-          try {
-            const codes = await detector.detect(scannerVideo);
-            const match = codes.find((c) => c.rawValue && /^\d{8,13}$/.test(c.rawValue));
-            if (match) {
-              closeScanner();
-              isbnInput.value = match.rawValue;
-              doIsbnLookup(match.rawValue);
-            }
-          } catch {
-            // ignore frame decode errors
-          }
-        }, 250);
-      } catch (e) {
-        stopScannerUi();
-        showToast(e?.message || 'Nepodarilo sa spustiť kameru');
-      }
+    scanBtn.onclick = () => {
+      openIsbnScanner((code) => {
+        isbnInput.value = code;
+        doIsbnLookup(code);
+      });
     };
   }
 
@@ -430,7 +376,7 @@ export async function renderAddImportView(root, state) {
 
   form.onsubmit = async (e) => {
     e.preventDefault();
-    if (activeStream) closeScanner();
+    closeIsbnScanner();
     const fd = new FormData(form);
     const workData = {
       title: fd.get('title'),
