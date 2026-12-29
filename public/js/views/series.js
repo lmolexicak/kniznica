@@ -1,18 +1,17 @@
 import { api } from '../api.js?v=4';
-import { popBackLayer, pushBackLayer } from '../backStack.js';
-import { openWorkModal } from '../modals.js?v=4';
+import { pushBackLayer } from '../backStack.js';
 import {
   OWNERS,
   bindOwnerSelectors,
   coverAssetUrl,
   esc,
   getSavedSort,
-  renderCover,
   renderOwnerDots,
   renderOwnerSelector,
   saveSort,
   showToast,
 } from '../utils.js?v=4';
+import { renderSeriesDetailView } from './seriesDetail.js?v=5';
 
 const SERIES_SORT_OPTIONS = [
   { value: 'name', label: 'Názov A–Z' },
@@ -24,10 +23,31 @@ const SORT_STORAGE_KEY = 'kniznica_sort_series';
 
 const cmpSk = (a, b) => String(a || '').localeCompare(String(b || ''), 'sk', { sensitivity: 'base' });
 
+function normalizeSearch(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function filterSeriesByQuery(series, query) {
+  const q = normalizeSearch(query);
+  if (!q) return series;
+  return series.filter((s) => {
+    const haystack = normalizeSearch(
+      [s.name, s.default_author, s.universe, s.notes].filter(Boolean).join(' ')
+    );
+    return haystack.includes(q);
+  });
+}
+
 function renderSeriesCard(s) {
   const total = s.total_works || 0;
   const pct = total ? Math.round((s.owned_works / total) * 100) : 0;
   const previews = Array.isArray(s.preview_covers) ? s.preview_covers.slice(0, 4) : [];
+  const editions = Array.isArray(s.editions_summary) ? s.editions_summary : [];
+
   return `
     <article class="work-card" data-series-id="${s.id}">
       <div>
@@ -39,6 +59,15 @@ function renderSeriesCard(s) {
         ${previews.length ? `
           <div class="series-cover-strip">
             ${previews.map((key) => `<img src="${esc(coverAssetUrl(key))}" alt="" loading="lazy">`).join('')}
+          </div>
+        ` : ''}
+        ${editions.length ? `
+          <div class="series-edition-chips">
+            ${editions.map((item) => {
+              const countStr = total ? `${item.owned}/${total}` : `${item.owned}`;
+              const label = item.type === 'lang' ? `${item.key} ${countStr}` : `${item.key} · ${countStr}`;
+              return `<button type="button" class="series-edition-chip ${item.type === 'lang' ? 'is-lang' : ''}" data-chip-series="${s.id}" data-ed-type="${esc(item.type)}" data-ed-key="${esc(item.key)}">${esc(label)}</button>`;
+            }).join('')}
           </div>
         ` : ''}
       </div>
@@ -116,24 +145,104 @@ export function renderSeriesView(root, state) {
   let selectedSeriesId = state.openSeriesId || null;
   state.openSeriesId = null;
   let sort = getSavedSort(SORT_STORAGE_KEY, 'name', VALID_SERIES_SORTS);
-  let detailFilter = 'all';
+  let searchQuery = '';
+  let savedListScrollY = 0;
+  let cachedSeries = null;
+  let cachedOwner = null;
+  let listDirty = false;
 
   function closeDetailUi() {
     selectedSeriesId = null;
-    detailFilter = 'all';
     if (state.viewToken === viewToken) {
-      renderList();
+      renderList({ restoreScroll: true });
     }
   }
 
-  async function renderList() {
-    root.innerHTML = `<div class="empty-state">Načítavam série…</div>`;
-    const { series } = await api.listSeries(state.owner);
-    if (state.viewToken !== viewToken) return;
-    const sections = buildSeriesSections(series, sort);
+  function openDetail(seriesId, editionFilter = null) {
+    savedListScrollY = window.scrollY;
+    selectedSeriesId = seriesId;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    renderSeriesDetailView({
+      root,
+      state,
+      viewToken,
+      seriesId: selectedSeriesId,
+      initialEditionFilter: editionFilter,
+      onBack: closeDetailUi,
+      onMutated: () => {
+        listDirty = true;
+      },
+    });
+    pushBackLayer('series-detail', closeDetailUi);
+  }
+
+  function renderSeriesContent() {
+    const contentEl = document.getElementById('series-list-content');
+    const countEl = document.getElementById('series-count');
+    if (!contentEl || !cachedSeries) return;
+
+    const filtered = filterSeriesByQuery(cachedSeries, searchQuery);
+    const sections = buildSeriesSections(filtered, sort);
+
+    if (countEl) {
+      countEl.textContent = searchQuery.trim()
+        ? `${filtered.length} / ${cachedSeries.length} sérií`
+        : `${cachedSeries.length} sérií`;
+    }
+
+    if (!cachedSeries.length) {
+      contentEl.innerHTML = '<div class="empty-state">Zatiaľ nemáš žiadnu sériu.</div>';
+      return;
+    }
+
+    if (!filtered.length) {
+      contentEl.innerHTML = '<div class="empty-state">Žiadna séria nezodpovedá hľadaniu.</div>';
+      return;
+    }
+
+    contentEl.innerHTML = sections.map((sec) => `
+      <section style="margin-bottom:1.15rem;">
+        ${sec.title ? `<div class="list-group-header" style="margin-bottom:0.55rem;"><span class="group-header-label">${esc(sec.title)}</span></div>` : ''}
+        <div class="series-grid">
+          ${sec.items.map(renderSeriesCard).join('')}
+        </div>
+      </section>
+    `).join('');
+
+    contentEl.querySelectorAll('[data-chip-series]').forEach((chip) => {
+      chip.onclick = (e) => {
+        e.stopPropagation();
+        openDetail(Number(chip.dataset.chipSeries), {
+          type: chip.dataset.edType,
+          key: chip.dataset.edKey || '',
+        });
+      };
+    });
+
+    contentEl.querySelectorAll('[data-series-id]').forEach((card) => {
+      card.onclick = () => {
+        openDetail(Number(card.dataset.seriesId), null);
+      };
+    });
+  }
+
+  async function renderList({ restoreScroll = false, forceFetch = false } = {}) {
+    const needsFetch = forceFetch || listDirty || !cachedSeries || cachedOwner !== state.owner;
+    if (needsFetch) {
+      root.innerHTML = `<div class="empty-state">Načítavam série…</div>`;
+      const { series } = await api.listSeries(state.owner);
+      if (state.viewToken !== viewToken) return;
+      cachedSeries = series;
+      cachedOwner = state.owner;
+      listDirty = false;
+    }
 
     root.innerHTML = `
       <div class="shelf-controls">
+        <div class="search-input-wrap">
+          <input id="series-search" type="search" value="${esc(searchQuery)}" placeholder="Hľadať sériu alebo autora…" autocomplete="off">
+          <button type="button" id="series-search-clear" class="search-clear-btn ${searchQuery ? 'visible' : ''}" aria-label="Vymazať hľadanie">×</button>
+        </div>
         <div class="controls-row">
           <div class="chip-group">
             <button type="button" class="owner-chip owner-chip-all ${!state.owner ? 'active' : ''}" data-owner="">Všetci</button>
@@ -145,7 +254,7 @@ export function renderSeriesView(root, state) {
           <select id="series-sort" class="toolbar-select" aria-label="Zoradenie sérií">
             ${SERIES_SORT_OPTIONS.map((o) => `<option value="${o.value}" ${o.value === sort ? 'selected' : ''}>${o.label}</option>`).join('')}
           </select>
-          <span class="result-count">${series.length} sérií</span>
+          <span id="series-count" class="result-count"></span>
         </div>
       </div>
 
@@ -166,30 +275,39 @@ export function renderSeriesView(root, state) {
         </div>
       </form>
 
-      ${series.length ? sections.map((sec) => `
-        <section style="margin-bottom:1.15rem;">
-          ${sec.title ? `<div class="list-group-header" style="margin-bottom:0.55rem;"><span class="group-header-label">${esc(sec.title)}</span></div>` : ''}
-          <div class="series-grid">
-            ${sec.items.map(renderSeriesCard).join('')}
-          </div>
-        </section>
-      `).join('') : '<div class="empty-state">Zatiaľ nemáš žiadnu sériu.</div>'}
+      <div id="series-list-content"></div>
     `;
 
     bindOwnerSelectors(root);
+    renderSeriesContent();
+
+    const searchInput = document.getElementById('series-search');
+    const clearBtn = document.getElementById('series-search-clear');
+    searchInput.addEventListener('input', () => {
+      searchQuery = searchInput.value;
+      clearBtn.classList.toggle('visible', Boolean(searchQuery));
+      renderSeriesContent();
+    });
+    clearBtn.onclick = () => {
+      searchQuery = '';
+      searchInput.value = '';
+      clearBtn.classList.remove('visible');
+      renderSeriesContent();
+      searchInput.focus();
+    };
 
     root.querySelectorAll('.shelf-controls .owner-chip').forEach((btn) => {
       btn.onclick = () => {
         const clicked = btn.dataset.owner || '';
         state.owner = clicked === '' ? '' : (state.owner === clicked ? '' : clicked);
-        renderList();
+        renderList({ forceFetch: true });
       };
     });
 
     document.getElementById('series-sort').addEventListener('change', (e) => {
       sort = e.target.value;
       saveSort(SORT_STORAGE_KEY, sort);
-      renderList();
+      renderSeriesContent();
     });
 
     const form = document.getElementById('new-series-form');
@@ -204,138 +322,18 @@ export function renderSeriesView(root, state) {
       const fd = new FormData(form);
       await api.createSeries(Object.fromEntries(fd.entries()));
       showToast('Séria vytvorená');
-      renderList();
+      renderList({ forceFetch: true });
     };
 
-    root.querySelectorAll('[data-series-id]').forEach((card) => {
-      card.onclick = () => {
-        selectedSeriesId = Number(card.dataset.seriesId);
-        detailFilter = 'all';
-        renderDetail();
-      };
-    });
-  }
-
-  async function renderDetail() {
-    root.innerHTML = `<div class="empty-state">Načítavam sériu…</div>`;
-    const { series, works } = await api.getSeries(selectedSeriesId);
-    if (state.viewToken !== viewToken) return;
-    const total = series.total_works || works.length;
-    const pct = total ? Math.round((series.owned_works / total) * 100) : 0;
-    const visibleWorks = detailFilter === 'missing' ? works.filter((w) => !w.has_owned) : works;
-
-    root.innerHTML = `
-      <div class="series-detail-header">
-        <button class="icon-btn" id="back-to-series" type="button" aria-label="Späť na série">←</button>
-        <div style="flex:1;min-width:0;">
-          <h2 class="series-detail-title">${esc(series.name)}</h2>
-          ${series.default_author ? `<div class="muted">${esc(series.default_author)}</div>` : ''}
-        </div>
-        <div class="row" style="gap:0.25rem;">${renderOwnerDots(series.owner_tags)}</div>
-      </div>
-
-      <div class="card" style="margin-bottom:0.85rem;">
-        <div class="row-between muted" style="font-size:0.82rem;">
-          <span>Doma <strong>${series.owned_works}</strong> / ${total} · <strong>${pct} %</strong></span>
-          <span>Chýba: ${series.missing_works}</span>
-        </div>
-        <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
-
-        <div class="row-between" style="margin-top:0.75rem;">
-          <div class="chip-group">
-            <button type="button" class="filter-pill ${detailFilter === 'all' ? 'active' : ''}" data-series-filter="all">Všetky diely (${works.length})</button>
-            <button type="button" class="filter-pill ${detailFilter === 'missing' ? 'active' : ''}" data-series-filter="missing">Iba chýbajúce (${series.missing_works})</button>
-          </div>
-          <button class="btn btn-sm btn-danger" id="delete-series-btn" type="button">Zmazať</button>
-        </div>
-
-        <details class="details-block" style="margin-top:0.75rem;">
-          <summary>+ Vygenerovať chýbajúce sloty (1..N)</summary>
-          <form id="gen-slots-form" class="row">
-            <input name="from" type="number" value="1" min="0" style="width:80px;" placeholder="Od">
-            <input name="to" type="number" value="${series.total_planned || 10}" min="1" style="width:80px;" placeholder="Do">
-            <input name="prefix" type="text" value="${esc(series.name)}" style="flex:1;min-width:140px;" placeholder="Prefix názvu">
-            <button class="btn btn-primary btn-sm" type="submit">Vygenerovať</button>
-          </form>
-        </details>
-      </div>
-
-      ${visibleWorks.length ? `
-        <div class="cover-grid">
-          ${visibleWorks.map((w) => {
-            const label = w.series_label || (w.series_order !== null ? String(w.series_order) : '—');
-            if (w.has_owned) {
-              return `
-                <article class="cover-tile" data-work-id="${w.id}">
-                  <div class="cover-tile-media">
-                    ${renderCover(w, { size: 'fill' })}
-                    <span class="cover-tile-badge cover-tile-badge-emerald">#${esc(label)}</span>
-                  </div>
-                  <div class="cover-tile-title">${esc(w.title)}</div>
-                </article>
-              `;
-            }
-            return `
-              <article class="cover-tile cover-tile-ghost">
-                <div class="cover-tile-media" data-work-id="${w.id}">
-                  ${renderCover(w, { size: 'fill', ghost: true })}
-                  <span class="cover-tile-badge cover-tile-badge-muted">#${esc(label)}</span>
-                </div>
-                <div class="cover-tile-title" data-work-id="${w.id}">${esc(w.title)}</div>
-                <button class="btn btn-primary btn-sm tile-quick-own" data-quick-own="${w.id}" type="button">+ Mám</button>
-              </article>
-            `;
-          }).join('')}
-        </div>
-      ` : '<div class="empty-state">Žiadne diely pre tento filter.</div>'}
-    `;
-
-    document.getElementById('back-to-series').onclick = () => {
-      if (!popBackLayer('series-detail')) closeDetailUi();
-    };
-
-    root.querySelectorAll('[data-series-filter]').forEach((btn) => {
-      btn.onclick = () => {
-        detailFilter = btn.dataset.seriesFilter;
-        renderDetail();
-      };
-    });
-
-    document.getElementById('delete-series-btn').onclick = async () => {
-      if (!confirm(`Zmazať sériu "${series.name}"? (Samotné knihy zostanú v knižnici.)`)) return;
-      await api.deleteSeries(series.id);
-      showToast('Séria zmazaná');
-      if (!popBackLayer('series-detail')) closeDetailUi();
-    };
-
-    document.getElementById('gen-slots-form').onsubmit = async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const res = await api.generateSlots(series.id, Object.fromEntries(fd.entries()));
-      showToast(`Vytvorené sloty: ${res.created}, preskočené: ${res.skipped}`);
-      renderDetail();
-    };
-
-    root.querySelectorAll('[data-work-id]').forEach((el) => {
-      el.onclick = () => openWorkModal(Number(el.dataset.workId), renderDetail);
-    });
-
-    root.querySelectorAll('[data-quick-own]').forEach((btn) => {
-      btn.onclick = async (e) => {
-        e.stopPropagation();
-        btn.disabled = true;
-        const workId = Number(btn.dataset.quickOwn);
-        await api.createCopy({ work_id: workId, status: 'owned', language: 'SK' });
-        showToast('Pridané do zbierky (Doma)');
-        renderDetail();
-      };
-    });
-
-    pushBackLayer('series-detail', closeDetailUi);
+    if (restoreScroll) {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: savedListScrollY, behavior: 'instant' });
+      });
+    }
   }
 
   if (selectedSeriesId) {
-    renderDetail();
+    openDetail(selectedSeriesId, null);
   } else {
     renderList();
   }

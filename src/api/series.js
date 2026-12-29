@@ -10,6 +10,44 @@ import {
 } from '../utils/normalize.js';
 import { attachWorkRelations, computeDisplayCoverKey } from './works.js';
 
+function buildEditionsSummary(wIds, copiesByWork) {
+  const langWorks = new Map();
+  const editionWorks = new Map();
+
+  for (const wId of wIds) {
+    const copies = copiesByWork.get(wId) || [];
+    for (const c of copies) {
+      if (c.status !== 'owned') continue;
+      const lang = String(c.language || '').trim().toUpperCase();
+      if (lang) {
+        if (!langWorks.has(lang)) langWorks.set(lang, new Set());
+        langWorks.get(lang).add(wId);
+      }
+      const ed = String(c.edition_label || '').trim();
+      if (ed) {
+        if (!editionWorks.has(ed)) editionWorks.set(ed, new Set());
+        editionWorks.get(ed).add(wId);
+      }
+    }
+  }
+
+  const summary = [];
+  if (langWorks.size > 1) {
+    const langs = [...langWorks.entries()]
+      .map(([key, set]) => ({ type: 'lang', key, owned: set.size }))
+      .sort((a, b) => b.owned - a.owned || a.key.localeCompare(b.key, 'sk'));
+    summary.push(...langs);
+  }
+
+  const editions = [...editionWorks.entries()]
+    .filter(([, set]) => set.size >= 2)
+    .map(([key, set]) => ({ type: 'edition', key, owned: set.size }))
+    .sort((a, b) => b.owned - a.owned || a.key.localeCompare(b.key, 'sk'));
+  summary.push(...editions);
+
+  return summary;
+}
+
 export async function handleListSeries(request, env) {
   const url = new URL(request.url);
   const owner = url.searchParams.get('owner');
@@ -22,7 +60,9 @@ export async function handleListSeries(request, env) {
        WHERE series_id IS NOT NULL
        ORDER BY (series_order IS NULL), series_order ASC, id ASC`
     ).all(),
-    env.DB.prepare('SELECT work_id, status, cover_r2_key FROM copies ORDER BY id ASC').all(),
+    env.DB.prepare(
+      'SELECT work_id, status, language, edition_label, cover_r2_key FROM copies ORDER BY id ASC'
+    ).all(),
   ]);
 
   const ownedWorks = new Set();
@@ -64,6 +104,7 @@ export async function handleListSeries(request, env) {
         ordered_works: orderedCount,
         missing_works: Math.max(0, wIds.length - ownedCount),
         preview_covers: coversBySeries.get(s.id) || [],
+        editions_summary: buildEditionsSummary(wIds, copiesByWork),
       };
     });
 

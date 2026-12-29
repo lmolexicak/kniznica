@@ -3,7 +3,7 @@ import { initModalEvents, setModalNavigator } from './modals.js?v=4';
 import { openImportModal } from './modalsEdit.js?v=4';
 import { initThemeToggle } from './utils.js?v=4';
 import { renderLibraryView } from './views/library.js?v=4';
-import { renderSeriesView } from './views/series.js?v=4';
+import { renderSeriesView } from './views/series.js?v=5';
 import { renderListsView } from './views/lists.js?v=4';
 import { renderAddImportView } from './views/addImport.js?v=4';
 

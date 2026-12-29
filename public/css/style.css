@@ -1014,6 +1014,87 @@ label {
   font-size: 1.12rem;
   line-height: 1.25;
 }
+.search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.search-input-wrap input[type="search"] {
+  padding-right: 2.1rem;
+}
+.search-input-wrap input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.search-clear-btn {
+  position: absolute;
+  right: 0.35rem;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.05rem;
+  line-height: 1;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.search-clear-btn.visible {
+  display: inline-flex;
+}
+.search-clear-btn:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.series-edition-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  margin-top: 0.5rem;
+}
+.series-edition-chip {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.71rem;
+  font-weight: 500;
+  padding: 0.16rem 0.48rem;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1.3;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.series-edition-chip.is-lang {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+.series-edition-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.edition-filter-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.35rem;
+  margin-top: 0.65rem;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.edition-filter-bar::-webkit-scrollbar {
+  display: none;
+}
+.edition-filter-bar .filter-pill {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
 
 /* Antikvariát mobile-first list */
 .hunt-list {
