@@ -21,11 +21,23 @@ function contentTypeFromKey(key) {
   return 'image/jpeg';
 }
 
-function buildCoverKey(workId, ext, replace = false) {
-  if (replace) {
-    return `work-${workId}-${Date.now().toString(36)}.${ext}`;
+function buildWorkCoverKey(workId, ext) {
+  return `work-${workId}-${Date.now()}.${ext}`;
+}
+
+function buildCopyCoverKey(copyId, ext) {
+  return `copy-${copyId}-${Date.now()}.${ext}`;
+}
+
+export async function deleteCoverIfUnused(key, env) {
+  if (!key) return;
+  const [workRef, copyRef] = await Promise.all([
+    env.DB.prepare('SELECT 1 AS found FROM works WHERE cover_r2_key = ? LIMIT 1').bind(key).first(),
+    env.DB.prepare('SELECT 1 AS found FROM copies WHERE cover_r2_key = ? LIMIT 1').bind(key).first(),
+  ]);
+  if (!workRef && !copyRef) {
+    await env.COVERS.delete(key).catch(() => {});
   }
-  return `work-${workId}.${ext}`;
 }
 
 export async function handleGetCover(key, env) {
@@ -45,7 +57,7 @@ export async function handleGetCover(key, env) {
   return new Response(obj.body, { headers });
 }
 
-export async function saveCoverFromUrl(workId, coverUrl, env, { replace = false } = {}) {
+async function fetchCoverImage(coverUrl) {
   if (!coverUrl) return null;
   let parsed;
   try {
@@ -58,28 +70,123 @@ export async function saveCoverFromUrl(workId, coverUrl, env, { replace = false 
   try {
     const res = await fetch(parsed.toString(), {
       redirect: 'follow',
-      headers: { 'user-agent': 'Kniznica/1.0 (kniznica.olexicak.link)' },
+      headers: {
+        'user-agent': 'Kniznica/1.0 (kniznica.olexicak.link)',
+        referer: 'https://kniznica.olexicak.link/',
+      },
     });
     if (!res.ok) return null;
 
-    const ct = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-    if (!ct.startsWith('image/')) return null;
+    const contentType = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!contentType.startsWith('image/')) return null;
 
     const buf = await res.arrayBuffer();
     if (buf.byteLength < 200 || buf.byteLength > MAX_COVER_BYTES) return null;
 
-    const ext = extFromContentType(ct);
-    const key = buildCoverKey(workId, ext, replace);
-
-    await env.COVERS.put(key, buf, {
-      httpMetadata: { contentType: ct },
-    });
-
-    return key;
+    return { buf, contentType, ext: extFromContentType(contentType) };
   } catch (e) {
-    console.error('saveCoverFromUrl error:', e);
+    console.error('fetchCoverImage error:', e);
     return null;
   }
+}
+
+async function parseCoverUpload(request) {
+  const reqCt = (request.headers.get('content-type') || '').toLowerCase();
+  let contentType = 'image/jpeg';
+  let buf;
+
+  if (reqCt.includes('multipart/form-data')) {
+    const form = await request.formData();
+    const file = form.get('file') || form.get('cover');
+    if (!file || typeof file === 'string') {
+      return { error: err('Chýba súbor obrázka.', 400) };
+    }
+    contentType = (file.type || 'image/jpeg').split(';')[0].trim().toLowerCase();
+    buf = await file.arrayBuffer();
+  } else {
+    contentType = reqCt.split(';')[0].trim().toLowerCase() || 'image/jpeg';
+    buf = await request.arrayBuffer();
+  }
+
+  if (!contentType.startsWith('image/')) {
+    return { error: err('Podporované sú iba obrázky (JPEG, PNG, WebP).', 400) };
+  }
+  if (!buf || buf.byteLength === 0) {
+    return { error: err('Prázdny súbor.', 400) };
+  }
+  if (buf.byteLength > MAX_COVER_BYTES) {
+    return { error: err('Obrázok je príliš veľký (max 2 MB).', 413) };
+  }
+
+  return { buf, contentType, ext: extFromContentType(contentType) };
+}
+
+export async function saveCoverFromUrl(workId, coverUrl, env) {
+  const img = await fetchCoverImage(coverUrl);
+  if (!img) return null;
+
+  const key = buildWorkCoverKey(workId, img.ext);
+  await env.COVERS.put(key, img.buf, {
+    httpMetadata: { contentType: img.contentType },
+  });
+  return key;
+}
+
+export async function saveCopyCoverFromUrl(copyId, coverUrl, env) {
+  const img = await fetchCoverImage(coverUrl);
+  if (!img) return null;
+
+  const key = buildCopyCoverKey(copyId, img.ext);
+  await env.COVERS.put(key, img.buf, {
+    httpMetadata: { contentType: img.contentType },
+  });
+  return key;
+}
+
+export async function applyCoverFromUrl(work, coverUrl, env, { replace = false } = {}) {
+  if (!work || !coverUrl) {
+    return { updated: false, cover_r2_key: work?.cover_r2_key || null };
+  }
+  if (!replace && work.cover_r2_key) {
+    return { updated: false, cover_r2_key: work.cover_r2_key };
+  }
+
+  const newKey = await saveCoverFromUrl(work.id, coverUrl, env);
+  if (!newKey) {
+    return { updated: false, cover_r2_key: work.cover_r2_key || null };
+  }
+
+  await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(newKey, work.id).run();
+
+  if (work.cover_r2_key && work.cover_r2_key !== newKey) {
+    await deleteCoverIfUnused(work.cover_r2_key, env);
+  }
+
+  return { updated: true, cover_r2_key: newKey };
+}
+
+export async function applyCopyCoverFromUrl(copy, coverUrl, env, { replace = false } = {}) {
+  if (!copy || !coverUrl) {
+    return { updated: false, cover_r2_key: copy?.cover_r2_key || null };
+  }
+  if (!replace && copy.cover_r2_key) {
+    return { updated: false, cover_r2_key: copy.cover_r2_key };
+  }
+
+  const newKey = await saveCopyCoverFromUrl(copy.id, coverUrl, env);
+  if (!newKey) {
+    return { updated: false, cover_r2_key: copy.cover_r2_key || null };
+  }
+
+  await env.DB.prepare(
+    "UPDATE copies SET cover_r2_key = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(newKey, copy.id).run();
+
+  if (copy.cover_r2_key && copy.cover_r2_key !== newKey) {
+    await deleteCoverIfUnused(copy.cover_r2_key, env);
+  }
+
+  return { updated: true, cover_r2_key: newKey };
 }
 
 export async function handleAutoCover(workId, env) {
@@ -96,62 +203,32 @@ export async function handleAutoCover(workId, env) {
     return json({ found: false, cover_r2_key: work.cover_r2_key, message: 'Obálka sa nenašla.' });
   }
 
-  const newKey = await saveCoverFromUrl(workId, coverUrl, env, { replace: Boolean(work.cover_r2_key) });
-  if (!newKey) {
+  const applied = await applyCoverFromUrl(work, coverUrl, env, { replace: true });
+  if (!applied.updated) {
     return json({ found: false, cover_r2_key: work.cover_r2_key, message: 'Obálku sa nepodarilo stiahnuť.' });
   }
 
-  if (work.cover_r2_key && work.cover_r2_key !== newKey) {
-    await env.COVERS.delete(work.cover_r2_key).catch(() => {});
-  }
-
-  await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(newKey, workId).run();
-  return json({ found: true, cover_r2_key: newKey, url: `/assets/covers/${newKey}` });
+  return json({ found: true, cover_r2_key: applied.cover_r2_key, url: `/assets/covers/${applied.cover_r2_key}` });
 }
 
 export async function handleUploadWorkCover(workId, request, env) {
   const work = await env.DB.prepare('SELECT id, cover_r2_key FROM works WHERE id = ?').bind(workId).first();
   if (!work) return err('Dielo neexistuje.', 404);
 
-  const reqCt = (request.headers.get('content-type') || '').toLowerCase();
-  let contentType = 'image/jpeg';
-  let buf;
+  const parsed = await parseCoverUpload(request);
+  if (parsed.error) return parsed.error;
 
-  if (reqCt.includes('multipart/form-data')) {
-    const form = await request.formData();
-    const file = form.get('file') || form.get('cover');
-    if (!file || typeof file === 'string') {
-      return err('Chýba súbor obrázka.', 400);
-    }
-    contentType = (file.type || 'image/jpeg').split(';')[0].trim().toLowerCase();
-    buf = await file.arrayBuffer();
-  } else {
-    contentType = reqCt.split(';')[0].trim().toLowerCase() || 'image/jpeg';
-    buf = await request.arrayBuffer();
-  }
-
-  if (!contentType.startsWith('image/')) {
-    return err('Podporované sú iba obrázky (JPEG, PNG, WebP).', 400);
-  }
-  if (!buf || buf.byteLength === 0) {
-    return err('Prázdny súbor.', 400);
-  }
-  if (buf.byteLength > MAX_COVER_BYTES) {
-    return err('Obrázok je príliš veľký (max 2 MB).', 413);
-  }
-
-  const ext = extFromContentType(contentType);
-  const newKey = buildCoverKey(workId, ext, Boolean(work.cover_r2_key));
-
-  await env.COVERS.put(newKey, buf, {
-    httpMetadata: { contentType },
+  const newKey = buildWorkCoverKey(workId, parsed.ext);
+  await env.COVERS.put(newKey, parsed.buf, {
+    httpMetadata: { contentType: parsed.contentType },
   });
 
+  await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(newKey, workId).run();
+
   if (work.cover_r2_key && work.cover_r2_key !== newKey) {
-    await env.COVERS.delete(work.cover_r2_key).catch(() => {});
+    await deleteCoverIfUnused(work.cover_r2_key, env);
   }
 
-  await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(newKey, workId).run();
   return json({ cover_r2_key: newKey, url: `/assets/covers/${newKey}` }, 201);
 }
 
@@ -159,10 +236,101 @@ export async function handleDeleteWorkCover(workId, env) {
   const work = await env.DB.prepare('SELECT id, cover_r2_key FROM works WHERE id = ?').bind(workId).first();
   if (!work) return err('Dielo neexistuje.', 404);
 
+  await env.DB.prepare('UPDATE works SET cover_r2_key = NULL WHERE id = ?').bind(workId).run();
   if (work.cover_r2_key) {
-    await env.COVERS.delete(work.cover_r2_key).catch(() => {});
+    await deleteCoverIfUnused(work.cover_r2_key, env);
   }
 
-  await env.DB.prepare('UPDATE works SET cover_r2_key = NULL WHERE id = ?').bind(workId).run();
   return json({ deleted: true, work_id: workId });
+}
+
+export async function handleAutoCopyCover(copyId, env) {
+  const row = await env.DB.prepare(
+    `SELECT c.id, c.work_id, c.isbn, c.cover_r2_key,
+            w.title, w.original_title, w.author, w.cover_r2_key AS work_cover_r2_key
+     FROM copies c
+     JOIN works w ON w.id = c.work_id
+     WHERE c.id = ?`
+  ).bind(copyId).first();
+  if (!row) return err('Exemplár neexistuje.', 404);
+
+  const isbns = row.isbn && String(row.isbn).trim() ? [row.isbn] : [];
+  const coverUrl = await searchCoverUrlForWork(
+    { title: row.title, original_title: row.original_title, author: row.author },
+    isbns
+  );
+  if (!coverUrl) {
+    return json({
+      found: false,
+      copy_id: copyId,
+      cover_r2_key: row.cover_r2_key,
+      message: 'Obálka sa nenašla.',
+    });
+  }
+
+  const applied = await applyCopyCoverFromUrl(
+    { id: row.id, cover_r2_key: row.cover_r2_key },
+    coverUrl,
+    env,
+    { replace: true }
+  );
+  if (!applied.updated) {
+    return json({
+      found: false,
+      copy_id: copyId,
+      cover_r2_key: row.cover_r2_key,
+      message: 'Obálku sa nepodarilo stiahnuť.',
+    });
+  }
+
+  if (!row.work_cover_r2_key) {
+    await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?')
+      .bind(applied.cover_r2_key, row.work_id)
+      .run();
+  }
+
+  return json({
+    found: true,
+    copy_id: copyId,
+    cover_r2_key: applied.cover_r2_key,
+    url: `/assets/covers/${applied.cover_r2_key}`,
+  });
+}
+
+export async function handleUploadCopyCover(copyId, request, env) {
+  const copy = await env.DB.prepare('SELECT id, cover_r2_key FROM copies WHERE id = ?').bind(copyId).first();
+  if (!copy) return err('Exemplár neexistuje.', 404);
+
+  const parsed = await parseCoverUpload(request);
+  if (parsed.error) return parsed.error;
+
+  const newKey = buildCopyCoverKey(copyId, parsed.ext);
+  await env.COVERS.put(newKey, parsed.buf, {
+    httpMetadata: { contentType: parsed.contentType },
+  });
+
+  await env.DB.prepare(
+    "UPDATE copies SET cover_r2_key = ?, updated_at = datetime('now') WHERE id = ?"
+  ).bind(newKey, copyId).run();
+
+  if (copy.cover_r2_key && copy.cover_r2_key !== newKey) {
+    await deleteCoverIfUnused(copy.cover_r2_key, env);
+  }
+
+  return json({ copy_id: copyId, cover_r2_key: newKey, url: `/assets/covers/${newKey}` }, 201);
+}
+
+export async function handleDeleteCopyCover(copyId, env) {
+  const copy = await env.DB.prepare('SELECT id, cover_r2_key FROM copies WHERE id = ?').bind(copyId).first();
+  if (!copy) return err('Exemplár neexistuje.', 404);
+
+  await env.DB.prepare(
+    "UPDATE copies SET cover_r2_key = NULL, updated_at = datetime('now') WHERE id = ?"
+  ).bind(copyId).run();
+
+  if (copy.cover_r2_key) {
+    await deleteCoverIfUnused(copy.cover_r2_key, env);
+  }
+
+  return json({ deleted: true, copy_id: copyId });
 }

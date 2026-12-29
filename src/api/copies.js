@@ -8,13 +8,28 @@ import {
   toNullableNumber,
   toNullableText,
 } from '../utils/normalize.js';
-import { saveCoverFromUrl } from './covers.js';
+import { applyCopyCoverFromUrl, deleteCoverIfUnused } from './covers.js';
+
+function pickText(incoming, existing, partial) {
+  if (incoming === undefined) return existing;
+  const cleaned = toNullableText(incoming);
+  if (partial && cleaned === null) return existing;
+  return cleaned;
+}
+
+function pickNumber(incoming, existing, partial) {
+  if (incoming === undefined) return existing;
+  if (partial && (incoming === null || String(incoming).trim() === '')) return existing;
+  const parsed = toNullableNumber(incoming);
+  if (partial && parsed === null) return existing;
+  return parsed;
+}
 
 export async function handleCreateCopy(request, env) {
   const body = await parseJsonBody(request);
   if (!body || !body.work_id) return err('work_id je povinné.');
 
-  const work = await env.DB.prepare('SELECT id, cover_r2_key FROM works WHERE id = ?').bind(Number(body.work_id)).first();
+  const work = await env.DB.prepare('SELECT id FROM works WHERE id = ?').bind(Number(body.work_id)).first();
   if (!work) return err('Cieľové dielo neexistuje.', 404);
 
   const status = VALID_STATUSES.includes(body.status) ? body.status : 'owned';
@@ -22,13 +37,14 @@ export async function handleCreateCopy(request, env) {
     ? (body.is_public_vechsl ? 1 : 0)
     : (status === 'vechsl' ? 1 : 0);
   const isPublicWishlist = body.is_public_wishlist ? 1 : 0;
+  const initialCoverKey = toNullableText(body.cover_r2_key);
 
   const res = await env.DB.prepare(
     `INSERT INTO copies (
       work_id, status, edition_label, language, binding, condition,
-      source, price_eur, location, lent_to, isbn,
+      source, price_eur, location, lent_to, isbn, cover_r2_key,
       is_public_vechsl, is_public_wishlist, public_note, private_note
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     Number(body.work_id),
     status,
@@ -41,45 +57,62 @@ export async function handleCreateCopy(request, env) {
     toNullableText(body.location),
     toNullableText(body.lent_to),
     toNullableText(body.isbn),
+    initialCoverKey,
     isPublicVechsl,
     isPublicWishlist,
     toNullableText(body.public_note),
     toNullableText(body.private_note)
   ).run();
 
-  if (!work.cover_r2_key && toNullableText(body.cover_url)) {
-    const savedKey = await saveCoverFromUrl(work.id, body.cover_url, env);
-    if (savedKey) {
-      await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(savedKey, work.id).run();
-    }
+  const copyId = res.meta.last_row_id;
+  let coverResult = { updated: false, cover_r2_key: initialCoverKey };
+  const coverUrl = toNullableText(body.cover_url);
+  if (coverUrl) {
+    coverResult = await applyCopyCoverFromUrl(
+      { id: copyId, cover_r2_key: initialCoverKey },
+      coverUrl,
+      env,
+      { replace: body.replace_cover === true }
+    );
   }
 
-  const copy = await env.DB.prepare('SELECT * FROM copies WHERE id = ?').bind(res.meta.last_row_id).first();
-  return json({ copy }, 201);
+  const copy = await env.DB.prepare('SELECT * FROM copies WHERE id = ?').bind(copyId).first();
+  return json({
+    copy,
+    cover_updated: coverResult.updated,
+    cover_r2_key: copy?.cover_r2_key || null,
+  }, 201);
 }
 
-export async function handleUpdateCopy(id, request, env) {
+export async function handleUpdateCopy(id, request, env, { partial = false } = {}) {
   const existing = await env.DB.prepare('SELECT * FROM copies WHERE id = ?').bind(id).first();
   if (!existing) return err('Exemplár neexistuje.', 404);
 
   const body = await parseJsonBody(request);
   if (!body) return err('Neplatný JSON.');
 
-  const status = body.status !== undefined ? body.status : existing.status;
+  const hasStatus = body.status !== undefined && (!partial || (body.status !== null && String(body.status).trim() !== ''));
+  const status = hasStatus ? body.status : existing.status;
   if (!VALID_STATUSES.includes(status)) {
     return err(`Neplatný status: ${status}`);
   }
 
+  const hasPublicVechsl = body.is_public_vechsl !== undefined && (!partial || (body.is_public_vechsl !== null && body.is_public_vechsl !== ''));
   let isPublicVechsl = existing.is_public_vechsl;
-  if (body.is_public_vechsl !== undefined) {
+  if (hasPublicVechsl) {
     isPublicVechsl = body.is_public_vechsl ? 1 : 0;
-  } else if (body.status === 'vechsl' && existing.status !== 'vechsl') {
+  } else if (hasStatus && status === 'vechsl' && existing.status !== 'vechsl') {
     isPublicVechsl = 1;
   }
 
-  const isPublicWishlist = body.is_public_wishlist !== undefined
+  const hasPublicWishlist = body.is_public_wishlist !== undefined && (!partial || (body.is_public_wishlist !== null && body.is_public_wishlist !== ''));
+  const isPublicWishlist = hasPublicWishlist
     ? (body.is_public_wishlist ? 1 : 0)
     : existing.is_public_wishlist;
+
+  const language = body.language !== undefined
+    ? (toNullableText(body.language) || (partial ? existing.language : 'SK'))
+    : existing.language;
 
   await env.DB.prepare(
     `UPDATE copies SET
@@ -90,29 +123,46 @@ export async function handleUpdateCopy(id, request, env) {
      WHERE id = ?`
   ).bind(
     status,
-    body.edition_label !== undefined ? toNullableText(body.edition_label) : existing.edition_label,
-    body.language !== undefined ? (toNullableText(body.language) || 'SK') : existing.language,
-    body.binding !== undefined ? toNullableText(body.binding) : existing.binding,
-    body.condition !== undefined ? toNullableText(body.condition) : existing.condition,
-    body.source !== undefined ? toNullableText(body.source) : existing.source,
-    body.price_eur !== undefined ? toNullableNumber(body.price_eur) : existing.price_eur,
-    body.location !== undefined ? toNullableText(body.location) : existing.location,
-    body.lent_to !== undefined ? toNullableText(body.lent_to) : existing.lent_to,
-    body.isbn !== undefined ? toNullableText(body.isbn) : existing.isbn,
+    pickText(body.edition_label, existing.edition_label, partial),
+    language,
+    pickText(body.binding, existing.binding, partial),
+    pickText(body.condition, existing.condition, partial),
+    pickText(body.source, existing.source, partial),
+    pickNumber(body.price_eur, existing.price_eur, partial),
+    pickText(body.location, existing.location, partial),
+    pickText(body.lent_to, existing.lent_to, partial),
+    pickText(body.isbn, existing.isbn, partial),
     isPublicVechsl,
     isPublicWishlist,
-    body.public_note !== undefined ? toNullableText(body.public_note) : existing.public_note,
-    body.private_note !== undefined ? toNullableText(body.private_note) : existing.private_note,
+    pickText(body.public_note, existing.public_note, partial),
+    pickText(body.private_note, existing.private_note, partial),
     id
   ).run();
 
+  let coverResult = { updated: false, cover_r2_key: existing.cover_r2_key || null };
+  const coverUrl = toNullableText(body.cover_url);
+  if (coverUrl) {
+    coverResult = await applyCopyCoverFromUrl(existing, coverUrl, env, {
+      replace: body.replace_cover === true,
+    });
+  }
+
   const copy = await env.DB.prepare('SELECT * FROM copies WHERE id = ?').bind(id).first();
-  return json({ copy });
+  return json({
+    copy,
+    cover_updated: coverResult.updated,
+    cover_r2_key: copy?.cover_r2_key || null,
+  });
 }
 
 export async function handleDeleteCopy(id, env) {
-  const res = await env.DB.prepare('DELETE FROM copies WHERE id = ?').bind(id).run();
-  if (!res.meta.changes) return err('Exemplár neexistuje.', 404);
+  const existing = await env.DB.prepare('SELECT id, cover_r2_key FROM copies WHERE id = ?').bind(id).first();
+  if (!existing) return err('Exemplár neexistuje.', 404);
+
+  await env.DB.prepare('DELETE FROM copies WHERE id = ?').bind(id).run();
+  if (existing.cover_r2_key) {
+    await deleteCoverIfUnused(existing.cover_r2_key, env);
+  }
   return json({ deleted: true, id });
 }
 

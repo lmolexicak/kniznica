@@ -8,7 +8,7 @@ import {
   toNullableNumber,
   toNullableText,
 } from '../utils/normalize.js';
-import { attachWorkRelations } from './works.js';
+import { attachWorkRelations, computeDisplayCoverKey } from './works.js';
 
 export async function handleListSeries(request, env) {
   const url = new URL(request.url);
@@ -22,14 +22,17 @@ export async function handleListSeries(request, env) {
        WHERE series_id IS NOT NULL
        ORDER BY (series_order IS NULL), series_order ASC, id ASC`
     ).all(),
-    env.DB.prepare("SELECT DISTINCT work_id, status FROM copies WHERE status IN ('owned', 'ordered')").all(),
+    env.DB.prepare('SELECT work_id, status, cover_r2_key FROM copies ORDER BY id ASC').all(),
   ]);
 
   const ownedWorks = new Set();
   const orderedWorks = new Set();
+  const copiesByWork = new Map();
   for (const c of copiesRes.results || []) {
     if (c.status === 'owned') ownedWorks.add(c.work_id);
     if (c.status === 'ordered') orderedWorks.add(c.work_id);
+    if (!copiesByWork.has(c.work_id)) copiesByWork.set(c.work_id, []);
+    copiesByWork.get(c.work_id).push(c);
   }
 
   const worksBySeries = new Map();
@@ -38,10 +41,11 @@ export async function handleListSeries(request, env) {
     if (!worksBySeries.has(w.series_id)) worksBySeries.set(w.series_id, []);
     worksBySeries.get(w.series_id).push(w.id);
 
-    if (w.cover_r2_key) {
+    const displayCover = computeDisplayCoverKey(w, copiesByWork.get(w.id) || []);
+    if (displayCover) {
       if (!coversBySeries.has(w.series_id)) coversBySeries.set(w.series_id, []);
       const list = coversBySeries.get(w.series_id);
-      if (list.length < 4) list.push(w.cover_r2_key);
+      if (list.length < 4) list.push(displayCover);
     }
   }
 

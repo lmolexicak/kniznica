@@ -10,7 +10,16 @@ import {
   toNullableNumber,
   toNullableText,
 } from '../utils/normalize.js';
-import { saveCoverFromUrl } from './covers.js';
+import { deleteCoverIfUnused, saveCopyCoverFromUrl, saveCoverFromUrl } from './covers.js';
+import { cleanIsbn } from './isbn.js';
+
+export function computeDisplayCoverKey(work, copies = []) {
+  const ownedWithCover = copies.find((c) => c.status === 'owned' && c.cover_r2_key);
+  if (ownedWithCover) return ownedWithCover.cover_r2_key;
+  const anyWithCover = copies.find((c) => c.cover_r2_key);
+  if (anyWithCover) return anyWithCover.cover_r2_key;
+  return work?.cover_r2_key || null;
+}
 
 export async function attachWorkRelations(db, works) {
   if (!works.length) return [];
@@ -44,6 +53,7 @@ export async function attachWorkRelations(db, works) {
     const copies = copiesByWork.get(w.id) || [];
     return {
       ...w,
+      display_cover_r2_key: computeDisplayCoverKey(w, copies),
       copies,
       reading_progress: readingByWork.get(w.id) || {},
       has_owned: copies.some((c) => c.status === 'owned'),
@@ -105,13 +115,27 @@ export async function handleCheckDuplicate(request, env) {
   const title = url.searchParams.get('title') || '';
   const author = url.searchParams.get('author') || '';
   const originalTitle = url.searchParams.get('original_title') || '';
+  const rawIsbn = url.searchParams.get('isbn') || '';
 
   const normTitle = normalizeText(title);
   const normOrig = normalizeText(originalTitle);
   const normAuthor = normalizeText(author);
+  const cleanedIsbn = cleanIsbn(rawIsbn);
 
-  if (!normTitle && !normOrig) {
+  if (!normTitle && !normOrig && !cleanedIsbn) {
     return json({ matches: [] });
+  }
+
+  const isbnWorkIds = new Set();
+  if (cleanedIsbn) {
+    const isbnCopies = await env.DB.prepare(
+      'SELECT work_id, isbn FROM copies WHERE isbn IS NOT NULL AND TRIM(isbn) != ""'
+    ).all();
+    for (const c of isbnCopies.results || []) {
+      if (cleanIsbn(c.isbn) === cleanedIsbn) {
+        isbnWorkIds.add(c.work_id);
+      }
+    }
   }
 
   const rows = await env.DB.prepare(
@@ -127,6 +151,7 @@ export async function handleCheckDuplicate(request, env) {
     const wAuthor = normalizeText(w.author);
 
     let score = 0;
+    if (isbnWorkIds.has(w.id)) score += 110;
     if (normTitle && wTitle === normTitle) score += 100;
     else if (normTitle && wOrig && wOrig === normTitle) score += 90;
     else if (normOrig && (wTitle === normOrig || (wOrig && wOrig === normOrig))) score += 90;
@@ -150,6 +175,15 @@ export async function handleCheckDuplicate(request, env) {
   return json({ matches: enriched });
 }
 
+const SORT_CLAUSES = {
+  newest: 'ORDER BY w.id DESC',
+  author:
+    "ORDER BY CASE WHEN w.author IS NULL OR TRIM(w.author) = '' THEN 1 ELSE 0 END, LOWER(w.author) ASC, COALESCE(s.name, 'zzz') ASC, w.series_order ASC, w.normalized_key ASC",
+  series:
+    "ORDER BY CASE WHEN w.series_id IS NULL THEN 1 ELSE 0 END, LOWER(COALESCE(s.name, '')) ASC, w.series_order ASC, w.normalized_key ASC",
+  title: 'ORDER BY w.normalized_key ASC, w.id ASC',
+};
+
 export async function handleListWorks(request, env) {
   try {
     const url = new URL(request.url);
@@ -159,6 +193,9 @@ export async function handleListWorks(request, env) {
     const missingOnly = url.searchParams.get('missing_only') === '1';
     const seriesId = url.searchParams.get('series_id');
     const location = normalizeText(url.searchParams.get('location') || '');
+    const authorParam = (url.searchParams.get('author') || '').trim();
+    const sortParam = (url.searchParams.get('sort') || 'newest').trim().toLowerCase();
+    const orderBySql = SORT_CLAUSES[sortParam] || SORT_CLAUSES.newest;
 
     const parsedLimit = Number.parseInt(url.searchParams.get('limit') || '50', 10);
     const parsedOffset = Number.parseInt(url.searchParams.get('offset') || '0', 10);
@@ -171,6 +208,15 @@ export async function handleListWorks(request, env) {
     if (seriesId) {
       where.push('w.series_id = ?');
       binds.push(Number(seriesId));
+    }
+
+    if (authorParam) {
+      if (authorParam === '__none__') {
+        where.push("(w.author IS NULL OR TRIM(w.author) = '')");
+      } else {
+        where.push('LOWER(TRIM(w.author)) = LOWER(TRIM(?))');
+        binds.push(authorParam);
+      }
     }
 
     if (rawOwner && ['M', 'L', 'B', 'T'].includes(rawOwner)) {
@@ -198,7 +244,7 @@ export async function handleListWorks(request, env) {
       const listSql = `SELECT w.*, s.name AS series_name, s.universe AS series_universe
                        FROM works w
                        LEFT JOIN series s ON s.id = w.series_id${whereSql}
-                       ORDER BY w.created_at DESC, w.id DESC
+                       ${orderBySql}
                        LIMIT ? OFFSET ?`;
 
       const [countRes, listRes] = await Promise.all([
@@ -217,7 +263,7 @@ export async function handleListWorks(request, env) {
                          (SELECT GROUP_CONCAT(COALESCE(c.location, ''), ' ') FROM copies c WHERE c.work_id = w.id) AS _locations
                        FROM works w
                        LEFT JOIN series s ON s.id = w.series_id${whereSql}
-                       ORDER BY w.created_at DESC, w.id DESC`;
+                       ${orderBySql}`;
 
     const res = await env.DB.prepare(searchSql).bind(...binds).all();
     const matched = (res.results || []).filter((w) => {
@@ -292,23 +338,19 @@ export async function handleCreateWork(request, env) {
   ).run();
 
   const workId = insert.meta.last_row_id;
-
-  if (!toNullableText(body.cover_r2_key) && toNullableText(body.cover_url)) {
-    const savedKey = await saveCoverFromUrl(workId, body.cover_url, env);
-    if (savedKey) {
-      await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(savedKey, workId).run();
-    }
-  }
+  const workCoverKey = toNullableText(body.cover_r2_key);
+  const workCoverUrl = toNullableText(body.cover_url);
 
   if (body.copy && typeof body.copy === 'object') {
     const c = body.copy;
     const status = VALID_STATUSES.includes(c.status) ? c.status : 'owned';
-    await env.DB.prepare(
+    const initialCopyCoverKey = toNullableText(c.cover_r2_key);
+    const copyInsert = await env.DB.prepare(
       `INSERT INTO copies (
         work_id, status, edition_label, language, binding, condition,
-        source, price_eur, location, lent_to, isbn,
+        source, price_eur, location, lent_to, isbn, cover_r2_key,
         is_public_vechsl, is_public_wishlist, public_note, private_note
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       workId,
       status,
@@ -321,11 +363,29 @@ export async function handleCreateWork(request, env) {
       toNullableText(c.location),
       toNullableText(c.lent_to),
       toNullableText(c.isbn),
+      initialCopyCoverKey,
       c.is_public_vechsl ? 1 : 0,
       c.is_public_wishlist ? 1 : 0,
       toNullableText(c.public_note),
       toNullableText(c.private_note)
     ).run();
+
+    const copyId = copyInsert.meta.last_row_id;
+    const copyCoverUrl = toNullableText(c.cover_url) || workCoverUrl;
+    if (!initialCopyCoverKey && copyCoverUrl) {
+      const savedKey = await saveCopyCoverFromUrl(copyId, copyCoverUrl, env);
+      if (savedKey) {
+        await env.DB.prepare('UPDATE copies SET cover_r2_key = ? WHERE id = ?').bind(savedKey, copyId).run();
+        if (!workCoverKey) {
+          await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(savedKey, workId).run();
+        }
+      }
+    }
+  } else if (!workCoverKey && workCoverUrl) {
+    const savedKey = await saveCoverFromUrl(workId, workCoverUrl, env);
+    if (savedKey) {
+      await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?').bind(savedKey, workId).run();
+    }
   }
 
   return handleGetWork(workId, env);
@@ -372,9 +432,19 @@ export async function handleUpdateWork(id, request, env) {
 export async function handleDeleteWork(id, env) {
   const existing = await env.DB.prepare('SELECT id, cover_r2_key FROM works WHERE id = ?').bind(id).first();
   if (!existing) return err('Dielo neexistuje.', 404);
-  if (existing.cover_r2_key) {
-    await env.COVERS.delete(existing.cover_r2_key).catch(() => {});
+
+  const copyCoversRes = await env.DB.prepare(
+    'SELECT cover_r2_key FROM copies WHERE work_id = ? AND cover_r2_key IS NOT NULL'
+  ).bind(id).all();
+  const keysToCheck = new Set();
+  if (existing.cover_r2_key) keysToCheck.add(existing.cover_r2_key);
+  for (const row of copyCoversRes.results || []) {
+    if (row.cover_r2_key) keysToCheck.add(row.cover_r2_key);
   }
+
   await env.DB.prepare('DELETE FROM works WHERE id = ?').bind(id).run();
+  for (const key of keysToCheck) {
+    await deleteCoverIfUnused(key, env);
+  }
   return json({ deleted: true, id });
 }

@@ -19,7 +19,7 @@ export async function handlePublicShowcase(env) {
         c.binding,
         c.condition,
         c.public_note,
-        w.cover_r2_key
+        COALESCE(c.cover_r2_key, w.cover_r2_key) AS cover_r2_key
       FROM copies c
       JOIN works w ON w.id = c.work_id
       LEFT JOIN series s ON s.id = w.series_id
@@ -39,7 +39,7 @@ export async function handlePublicShowcase(env) {
         c.language,
         c.binding,
         c.public_note,
-        w.cover_r2_key
+        COALESCE(c.cover_r2_key, w.cover_r2_key) AS cover_r2_key
       FROM copies c
       JOIN works w ON w.id = c.work_id
       LEFT JOIN series s ON s.id = w.series_id

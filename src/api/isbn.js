@@ -27,17 +27,54 @@ export function pickGoogleCoverUrl(imageLinks) {
     .replace(/&edge=curl/gi, '');
 }
 
-async function fetchJsonSafe(url) {
+async function fetchJsonSafe(url, extraHeaders = {}) {
   try {
     const res = await fetch(url, {
       redirect: 'follow',
-      headers: { 'user-agent': 'Kniznica/1.0 (kniznica.olexicak.link)' },
+      headers: {
+        'user-agent': 'Kniznica/1.0 (kniznica.olexicak.link)',
+        ...extraHeaders,
+      },
     });
     if (!res.ok) return null;
     return await res.json();
   } catch {
     return null;
   }
+}
+
+function toHttpsUrl(raw) {
+  if (!raw) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  return trimmed.replace(/^http:\/\//i, 'https://');
+}
+
+export async function fetchObalkyKnihByIsbn(rawIsbn) {
+  const isbn = cleanIsbn(rawIsbn);
+  if (isbn.length !== 10 && isbn.length !== 13) return null;
+
+  const url = `https://cache.obalkyknih.cz/api/books?multi=${encodeURIComponent(JSON.stringify([{ isbn }]))}`;
+  const data = await fetchJsonSafe(url, {
+    referer: 'https://kniznica.olexicak.link/',
+  });
+  if (!Array.isArray(data) || !data.length) return null;
+
+  const item = data[0];
+  if (!item || typeof item !== 'object') return null;
+
+  const cover_url = toHttpsUrl(
+    item.cover_medium_url ||
+      item.cover_preview510_url ||
+      item.cover_thumbnail_url ||
+      item.cover_icon_url ||
+      null
+  );
+  const title = item.bib_title ? String(item.bib_title).trim() : null;
+  const author = item.bib_author ? String(item.bib_author).trim() : null;
+
+  if (!cover_url && !title && !author) return null;
+  return { cover_url, title, author };
 }
 
 async function openLibraryCoverExists(url) {
@@ -121,6 +158,21 @@ export async function lookupByIsbn(rawIsbn) {
     if (await openLibraryCoverExists(olCover)) {
       result.cover_url = olCover;
       result.found = true;
+    }
+  }
+
+  // 3. Fallback ObalkyKnih.cz (SK/CZ knihy — metadáta alebo iba obálka)
+  if (!result.found || !result.cover_url) {
+    const ok = await fetchObalkyKnihByIsbn(isbn);
+    if (ok) {
+      if (!result.found) {
+        result.found = true;
+        result.title = ok.title;
+        result.author = ok.author;
+        result.cover_url = ok.cover_url;
+      } else if (!result.cover_url && ok.cover_url) {
+        result.cover_url = ok.cover_url;
+      }
     }
   }
 

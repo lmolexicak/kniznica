@@ -25,9 +25,12 @@ import {
 import { handleImportCommit, handleImportPreview } from './api/import.js';
 import { handlePublicShowcase } from './api/public.js';
 import {
+  handleAutoCopyCover,
   handleAutoCover,
+  handleDeleteCopyCover,
   handleDeleteWorkCover,
   handleGetCover,
+  handleUploadCopyCover,
   handleUploadWorkCover,
 } from './api/covers.js';
 import { handleLookupIsbn } from './api/isbn.js';
@@ -118,10 +121,23 @@ export default {
       if (pathname === '/api/copies' && method === 'POST') {
         return await handleCreateCopy(request, env);
       }
+      const copyCoverAutoMatch = pathname.match(/^\/api\/copies\/(\d+)\/cover-auto$/);
+      if (copyCoverAutoMatch && method === 'POST') {
+        return await handleAutoCopyCover(Number(copyCoverAutoMatch[1]), env);
+      }
+      const copyCoverUploadMatch = pathname.match(/^\/api\/copies\/(\d+)\/cover-upload$/);
+      if (copyCoverUploadMatch && method === 'POST') {
+        return await handleUploadCopyCover(Number(copyCoverUploadMatch[1]), request, env);
+      }
+      const copyCoverDeleteMatch = pathname.match(/^\/api\/copies\/(\d+)\/cover$/);
+      if (copyCoverDeleteMatch && method === 'DELETE') {
+        return await handleDeleteCopyCover(Number(copyCoverDeleteMatch[1]), env);
+      }
       const copyIdMatch = pathname.match(/^\/api\/copies\/(\d+)$/);
       if (copyIdMatch) {
         const id = Number(copyIdMatch[1]);
-        if (method === 'PUT') return await handleUpdateCopy(id, request, env);
+        if (method === 'PUT') return await handleUpdateCopy(id, request, env, { partial: false });
+        if (method === 'PATCH') return await handleUpdateCopy(id, request, env, { partial: true });
         if (method === 'DELETE') return await handleDeleteCopy(id, env);
       }
 
