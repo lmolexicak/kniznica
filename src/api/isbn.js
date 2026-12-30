@@ -1,4 +1,4 @@
-import { err, json } from '../utils/normalize.js';
+import { err, json, normalizeText } from '../utils/normalize.js';
 
 export const EXTERNAL_USER_AGENT = 'KniznicaApp/1.0 (+https://kniznica.olexicak.link)';
 export const APP_REFERER = 'https://kniznica.olexicak.link/';
@@ -31,7 +31,7 @@ export function mapLanguageCode(raw) {
 }
 
 function extractYear(dateStr) {
-  const m = String(dateStr || '').match(/\b(1[5-9]\d{2}|20\d{2})\b/);
+  const m = String(dateStr || '').match(/(1[5-9]\d{2}|20\d{2})\b/);
   return m ? Number(m[1]) : null;
 }
 
@@ -377,13 +377,181 @@ async function searchOpenLibraryCover(title, author) {
   return null;
 }
 
-export async function searchCoverUrlForWork(work, isbns = []) {
+function extractIsbnFromRaw(raw) {
+  const str = String(raw || '');
+  const m = str.match(/(?:97[89][\d\s-]{10,16}|[\d\s-]{9,13}[\dXx])/);
+  const cleaned = cleanIsbn(m ? m[0] : str);
+  return cleaned.length === 10 || cleaned.length === 13 ? cleaned : null;
+}
+
+function mapVuFindLanguage(raw) {
+  const norm = normalizeText(raw);
+  if (!norm) return null;
+  if (norm === 'sk' || norm === 'slo' || norm === 'slk' || norm.startsWith('slovak') || norm.startsWith('slovens')) return 'SK';
+  if (norm === 'cs' || norm === 'ces' || norm === 'cze' || norm.startsWith('czech') || norm.startsWith('cesk')) return 'CZ';
+  if (norm === 'en' || norm === 'eng' || norm.startsWith('english') || norm.startsWith('anglic')) return 'EN';
+  return 'OTHER';
+}
+
+function extractAuthorSurname(author) {
+  if (!author) return '';
+  const firstAuthor = String(author).split(/[;&]/)[0].trim();
+  const base = firstAuthor.includes(',') ? firstAuthor.split(',')[0] : firstAuthor;
+  const tokens = normalizeText(base).split(' ').filter((t) => t.length >= 2);
+  return tokens.length ? tokens[tokens.length - 1] : '';
+}
+
+function scoreKnihovnyRecord(rec, { authorSurname, language, editionYear, editionTokens }) {
+  let score = 0;
+
+  if (authorSurname) {
+    const primary = normalizeText(Object.keys(rec.authors?.primary || {}).join(' '));
+    const secondary = normalizeText(Object.keys(rec.authors?.secondary || {}).join(' '));
+    if (primary.includes(authorSurname)) score += 10;
+    else if (secondary.includes(authorSurname)) score += 4;
+    else score -= 8;
+  }
+
+  if (language && Array.isArray(rec.languages) && rec.languages.length) {
+    const langs = rec.languages.map(mapVuFindLanguage).filter(Boolean);
+    if (langs.includes(language)) score += 5;
+    else if (langs.length) score -= 3;
+  }
+
+  if (editionYear && Array.isArray(rec.publicationDates)) {
+    const years = rec.publicationDates.map(extractYear).filter(Boolean);
+    if (years.includes(editionYear)) score += 8;
+  }
+
+  if (editionTokens.length) {
+    const pubText = normalizeText([...(rec.publishers || []), rec.title || ''].join(' '));
+    for (const tok of editionTokens) {
+      if (pubText.includes(tok)) score += 6;
+    }
+  }
+
+  return score;
+}
+
+async function queryKnihovnyIsbns(queryTitle, { author = null, language = null, edition_label = null } = {}) {
+  if (!queryTitle || !String(queryTitle).trim()) return [];
+
+  const params = new URLSearchParams({
+    lookfor: String(queryTitle).trim(),
+    type: 'Title',
+    limit: '10',
+  });
+  for (const f of ['id', 'title', 'isbns', 'authors', 'languages', 'publicationDates', 'publishers']) {
+    params.append('field[]', f);
+  }
+
+  const data = await fetchJsonSafe(`https://www.knihovny.cz/api/v1/search?${params}`);
+  const records = Array.isArray(data?.records) ? data.records : [];
+  if (!records.length) return [];
+
+  const authorSurname = extractAuthorSurname(author);
+  const normLang = language ? String(language).trim().toUpperCase() : null;
+  const editionYear = extractYear(edition_label);
+  const editionTokens = normalizeText(edition_label)
+    .split(' ')
+    .filter((t) => t.length >= 3 && !/^\d{4}$/.test(t));
+
+  const scored = records
+    .map((rec) => {
+      const isbns = [...new Set((rec.isbns || []).map(extractIsbnFromRaw).filter(Boolean))];
+      if (!isbns.length) return null;
+      const score = scoreKnihovnyRecord(rec, { authorSurname, language: normLang, editionYear, editionTokens });
+      return { isbns, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score);
+
+  if (!scored.length) return [];
+  const hasGoodMatch = scored[0].score >= 0;
+  const filtered = hasGoodMatch ? scored.filter((r) => r.score >= 0) : scored;
+
+  const unique = [];
+  for (const entry of filtered) {
+    for (const isbn of entry.isbns) {
+      if (!unique.includes(isbn)) unique.push(isbn);
+      if (unique.length >= 5) return unique;
+    }
+  }
+  if (unique.length < 5) {
+    for (const isbn of [...unique]) {
+      const isbn10 = isbn13ToIsbn10(isbn);
+      if (isbn10 && !unique.includes(isbn10)) unique.push(isbn10);
+      if (unique.length >= 5) break;
+    }
+  }
+  return unique;
+}
+
+async function fetchFirstObalkyKnihCover(isbns) {
+  if (!Array.isArray(isbns) || !isbns.length) return null;
+  const batch = isbns.slice(0, 5);
+
+  const apiUrl = `https://cache.obalkyknih.cz/api/books?multi=${encodeURIComponent(
+    JSON.stringify(batch.map((isbn) => ({ isbn })))
+  )}`;
+  const apiRes = await fetchJsonWithMeta(apiUrl, { Referer: APP_REFERER });
+  if (apiRes.ok && Array.isArray(apiRes.data)) {
+    for (const item of apiRes.data) {
+      const cover = toHttpsUrl(
+        item?.cover_medium_url ||
+          item?.cover_preview510_url ||
+          item?.cover_thumbnail_url ||
+          item?.cover_icon_url ||
+          null
+      );
+      if (cover) return cover;
+    }
+  }
+
+  for (const isbn of batch) {
+    const viewRes = await fetchObalkyKnihView(isbn);
+    if (viewRes.data?.cover_url) return viewRes.data.cover_url;
+  }
+  return null;
+}
+
+async function searchKnihovnyCover(work, context = {}) {
+  const title = work?.title ? String(work.title).trim() : '';
+  const orig = work?.original_title ? String(work.original_title).trim() : '';
+  const isEn = String(context.language || '').trim().toUpperCase() === 'EN';
+
+  const titles = [];
+  if (isEn && orig && orig !== title) {
+    titles.push(orig);
+    if (title) titles.push(title);
+  } else {
+    if (title) titles.push(title);
+    if (orig && orig !== title) titles.push(orig);
+  }
+
+  for (const queryTitle of titles) {
+    const isbns = await queryKnihovnyIsbns(queryTitle, {
+      author: work?.author || null,
+      language: context.language || null,
+      edition_label: context.edition_label || null,
+    });
+    if (!isbns.length) continue;
+    const coverUrl = await fetchFirstObalkyKnihCover(isbns);
+    if (coverUrl) return coverUrl;
+  }
+  return null;
+}
+
+export async function searchCoverUrlForWork(work, isbns = [], context = {}) {
   for (const raw of isbns) {
     const cleaned = cleanIsbn(raw);
     if (!cleaned) continue;
     const res = await lookupByIsbn(cleaned);
     if (res.cover_url) return res.cover_url;
   }
+
+  const knihovnyCover = await searchKnihovnyCover(work, context);
+  if (knihovnyCover) return knihovnyCover;
 
   const byTitle = await searchGoogleBooksCover(work.title, work.author);
   if (byTitle) return byTitle;

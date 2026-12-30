@@ -194,11 +194,16 @@ export async function handleAutoCover(workId, env) {
   if (!work) return err('Dielo neexistuje.', 404);
 
   const copiesRes = await env.DB.prepare(
-    'SELECT isbn FROM copies WHERE work_id = ? AND isbn IS NOT NULL AND TRIM(isbn) != ""'
+    'SELECT isbn, language, edition_label FROM copies WHERE work_id = ? ORDER BY id ASC'
   ).bind(workId).all();
-  const isbns = (copiesRes.results || []).map((r) => r.isbn);
+  const copyRows = copiesRes.results || [];
+  const isbns = copyRows.map((r) => r.isbn).filter((v) => v && String(v).trim());
+  const firstCopy = copyRows[0] || {};
 
-  const coverUrl = await searchCoverUrlForWork(work, isbns);
+  const coverUrl = await searchCoverUrlForWork(work, isbns, {
+    language: firstCopy.language || null,
+    edition_label: firstCopy.edition_label || null,
+  });
   if (!coverUrl) {
     return json({ found: false, cover_r2_key: work.cover_r2_key, message: 'Obálka sa nenašla.' });
   }
@@ -246,7 +251,7 @@ export async function handleDeleteWorkCover(workId, env) {
 
 export async function handleAutoCopyCover(copyId, env) {
   const row = await env.DB.prepare(
-    `SELECT c.id, c.work_id, c.isbn, c.cover_r2_key,
+    `SELECT c.id, c.work_id, c.isbn, c.language, c.edition_label, c.cover_r2_key,
             w.title, w.original_title, w.author, w.cover_r2_key AS work_cover_r2_key
      FROM copies c
      JOIN works w ON w.id = c.work_id
@@ -257,7 +262,8 @@ export async function handleAutoCopyCover(copyId, env) {
   const isbns = row.isbn && String(row.isbn).trim() ? [row.isbn] : [];
   const coverUrl = await searchCoverUrlForWork(
     { title: row.title, original_title: row.original_title, author: row.author },
-    isbns
+    isbns,
+    { language: row.language || null, edition_label: row.edition_label || null }
   );
   if (!coverUrl) {
     return json({
