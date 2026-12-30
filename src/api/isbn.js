@@ -1,7 +1,24 @@
 import { err, json } from '../utils/normalize.js';
 
+export const EXTERNAL_USER_AGENT = 'KniznicaApp/1.0 (+https://kniznica.olexicak.link)';
+export const APP_REFERER = 'https://kniznica.olexicak.link/';
+
 export function cleanIsbn(raw) {
   return String(raw || '').replace(/[^0-9Xx]/g, '').toUpperCase();
+}
+
+export function isbn13ToIsbn10(rawIsbn) {
+  const isbn = cleanIsbn(rawIsbn);
+  if (isbn.length !== 13 || !isbn.startsWith('978') || !/^\d{13}$/.test(isbn)) {
+    return null;
+  }
+  const core = isbn.slice(3, 12);
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    sum += Number(core[i]) * (10 - i);
+  }
+  const rem = (11 - (sum % 11)) % 11;
+  return core + (rem === 10 ? 'X' : String(rem));
 }
 
 export function mapLanguageCode(raw) {
@@ -18,31 +35,6 @@ function extractYear(dateStr) {
   return m ? Number(m[1]) : null;
 }
 
-export function pickGoogleCoverUrl(imageLinks) {
-  if (!imageLinks || typeof imageLinks !== 'object') return null;
-  const raw = imageLinks.medium || imageLinks.small || imageLinks.thumbnail || imageLinks.smallThumbnail;
-  if (!raw) return null;
-  return String(raw)
-    .replace(/^http:\/\//i, 'https://')
-    .replace(/&edge=curl/gi, '');
-}
-
-async function fetchJsonSafe(url, extraHeaders = {}) {
-  try {
-    const res = await fetch(url, {
-      redirect: 'follow',
-      headers: {
-        'user-agent': 'Kniznica/1.0 (kniznica.olexicak.link)',
-        ...extraHeaders,
-      },
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
 function toHttpsUrl(raw) {
   if (!raw) return null;
   const trimmed = String(raw).trim();
@@ -50,37 +42,179 @@ function toHttpsUrl(raw) {
   return trimmed.replace(/^http:\/\//i, 'https://');
 }
 
-export async function fetchObalkyKnihByIsbn(rawIsbn) {
+function decodeHtmlEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .trim();
+}
+
+function formatCitationAuthor(raw) {
+  const clean = decodeHtmlEntities(raw)
+    .replace(/\s+/g, ' ')
+    .replace(/[,;:\s]+$/, '')
+    .replace(/(?<!\b\p{L})\.$/u, '')
+    .trim();
+  if (!clean) return null;
+  const m = clean.match(/^([^,]+),\s*(.+)$/);
+  if (!m) return clean;
+  const surnameRaw = m[1].trim();
+  const given = m[2].trim();
+  const surname =
+    surnameRaw === surnameRaw.toUpperCase() && surnameRaw.length > 1
+      ? surnameRaw
+          .toLowerCase()
+          .replace(/(^|[\s-])(\p{L})/gu, (_, sep, ch) => sep + ch.toUpperCase())
+      : surnameRaw;
+  return `${given} ${surname}`.trim();
+}
+
+export function pickGoogleCoverUrl(imageLinks) {
+  if (!imageLinks || typeof imageLinks !== 'object') return null;
+  const raw = imageLinks.medium || imageLinks.small || imageLinks.thumbnail || imageLinks.smallThumbnail;
+  if (!raw) return null;
+  return toHttpsUrl(raw).replace(/&edge=curl/gi, '');
+}
+
+async function fetchJsonWithMeta(url, extraHeaders = {}) {
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      headers: {
+        'User-Agent': EXTERNAL_USER_AGENT,
+        Accept: 'application/json',
+        ...extraHeaders,
+      },
+    });
+    if (!res.ok) return { ok: false, status: res.status, data: null };
+    const data = await res.json();
+    return { ok: true, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  }
+}
+
+async function fetchJsonSafe(url, extraHeaders = {}) {
+  const { ok, data } = await fetchJsonWithMeta(url, extraHeaders);
+  return ok ? data : null;
+}
+
+async function fetchObalkyKnihView(isbn, viewUrlOverride = null) {
+  const url = toHttpsUrl(viewUrlOverride) || `https://www.obalkyknih.cz/view?isbn=${encodeURIComponent(isbn)}`;
+  try {
+    const res = await fetch(url, {
+      redirect: 'follow',
+      headers: {
+        'User-Agent': EXTERNAL_USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml',
+        Referer: APP_REFERER,
+      },
+    });
+    if (!res.ok) return { status: res.status, data: null };
+    const html = await res.text();
+    if (!html.includes('id="col-cover"') && !html.includes('book title row')) {
+      return { status: res.status, data: null };
+    }
+
+    const coverBlock = html.match(/id="col-cover"[\s\S]{0,1400}/i)?.[0] || '';
+    const coverMatch = coverBlock.match(/https?:\/\/[^"'\s]+\/file\/cover\/\d+\/(?:preview510|medium|thumbnail)/i);
+    const cover_url = coverMatch ? toHttpsUrl(coverMatch[0]) : null;
+
+    const h1Raw = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
+    const h1Clean = h1Raw ? decodeHtmlEntities(h1Raw.replace(/<[^>]+>/g, '')) : '';
+    const title = h1Clean && !/^ISBN\s/i.test(h1Clean) ? h1Clean : null;
+
+    let author = null;
+    let published_year = null;
+    let edition_label = null;
+    const citMatch = html.match(/<b>Citace<\/b>[^<]*<br\s*\/?>\s*([\s\S]*?)<br\s*\/?>/i);
+    if (citMatch) {
+      const citHtml = citMatch[1];
+      const beforeItalic = citHtml.split(/<i\b/i)[0] || '';
+      if (beforeItalic && !beforeItalic.includes('<')) {
+        author = formatCitationAuthor(beforeItalic);
+      }
+      const citText = decodeHtmlEntities(citHtml.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+      published_year = extractYear(citText);
+      const pubMatch = citText.match(/:\s*([^,.:]+?),\s*(1[5-9]\d{2}|20\d{2})\b/);
+      if (pubMatch) {
+        edition_label = `${pubMatch[1].trim()} ${pubMatch[2]}`;
+      }
+    }
+
+    if (!cover_url && !title && !author) return { status: res.status, data: null };
+    return { status: res.status, data: { cover_url, title, author, published_year, edition_label } };
+  } catch {
+    return { status: 0, data: null };
+  }
+}
+
+export async function fetchObalkyKnihByIsbn(rawIsbn, debugOut = null) {
   const isbn = cleanIsbn(rawIsbn);
   if (isbn.length !== 10 && isbn.length !== 13) return null;
 
-  const url = `https://cache.obalkyknih.cz/api/books?multi=${encodeURIComponent(JSON.stringify([{ isbn }]))}`;
-  const data = await fetchJsonSafe(url, {
-    referer: 'https://kniznica.olexicak.link/',
-  });
-  if (!Array.isArray(data) || !data.length) return null;
+  let merged = {
+    cover_url: null,
+    title: null,
+    author: null,
+    published_year: null,
+    edition_label: null,
+  };
+  let backlinkUrl = null;
 
-  const item = data[0];
-  if (!item || typeof item !== 'object') return null;
+  const apiUrl = `https://cache.obalkyknih.cz/api/books?multi=${encodeURIComponent(JSON.stringify([{ isbn }]))}`;
+  const apiRes = await fetchJsonWithMeta(apiUrl, { Referer: APP_REFERER });
+  const item = Array.isArray(apiRes.data) && apiRes.data.length ? apiRes.data[0] : null;
+  if (item && typeof item === 'object') {
+    merged.cover_url = toHttpsUrl(
+      item.cover_medium_url ||
+        item.cover_preview510_url ||
+        item.cover_thumbnail_url ||
+        item.cover_icon_url ||
+        null
+    );
+    merged.title = item.bib_title ? String(item.bib_title).trim() : null;
+    merged.author = item.bib_author ? String(item.bib_author).trim() : null;
+    merged.published_year = extractYear(item.bib_year);
+    backlinkUrl = item.backlink_url || null;
+  }
 
-  const cover_url = toHttpsUrl(
-    item.cover_medium_url ||
-      item.cover_preview510_url ||
-      item.cover_thumbnail_url ||
-      item.cover_icon_url ||
-      null
-  );
-  const title = item.bib_title ? String(item.bib_title).trim() : null;
-  const author = item.bib_author ? String(item.bib_author).trim() : null;
+  let viewStatus = null;
+  if (!merged.cover_url || !merged.title) {
+    const viewRes = await fetchObalkyKnihView(isbn, backlinkUrl);
+    viewStatus = viewRes.status;
+    if (viewRes.data) {
+      merged.cover_url = merged.cover_url || viewRes.data.cover_url;
+      merged.title = merged.title || viewRes.data.title;
+      merged.author = merged.author || viewRes.data.author;
+      merged.published_year = merged.published_year || viewRes.data.published_year;
+      merged.edition_label = merged.edition_label || viewRes.data.edition_label;
+    }
+  }
 
-  if (!cover_url && !title && !author) return null;
-  return { cover_url, title, author };
+  const found = Boolean(merged.cover_url || merged.title || merged.author);
+  if (debugOut) {
+    debugOut.status = apiRes.status;
+    if (viewStatus !== null) debugOut.view_status = viewStatus;
+    debugOut.hits = found ? 1 : 0;
+  }
+
+  return found ? merged : null;
 }
 
 async function openLibraryCoverExists(url) {
   try {
     const checkUrl = url.includes('?') ? `${url}&default=false` : `${url}?default=false`;
-    const res = await fetch(checkUrl, { method: 'HEAD', redirect: 'follow' });
+    const res = await fetch(checkUrl, {
+      method: 'HEAD',
+      redirect: 'follow',
+      headers: { 'User-Agent': EXTERNAL_USER_AGENT },
+    });
     if (!res.ok) return false;
     const ct = res.headers.get('content-type') || '';
     return ct.startsWith('image/');
@@ -89,11 +223,20 @@ async function openLibraryCoverExists(url) {
   }
 }
 
-export async function lookupByIsbn(rawIsbn) {
+export async function lookupByIsbn(rawIsbn, { debug = false } = {}) {
   const isbn = cleanIsbn(rawIsbn);
   if (isbn.length !== 10 && isbn.length !== 13) {
     return { found: false, isbn };
   }
+
+  const isbn10 = isbn13ToIsbn10(isbn);
+  const candidates = isbn10 ? [isbn, isbn10] : [isbn];
+  const debugInfo = {
+    isbn10,
+    google: { status: null, hits: 0 },
+    openlibrary: { status: null, hits: 0 },
+    obalkyknih: { status: null, hits: 0 },
+  };
 
   let result = {
     found: false,
@@ -106,76 +249,98 @@ export async function lookupByIsbn(rawIsbn) {
     cover_url: null,
   };
 
-  // 1. Google Books
-  const gbData = await fetchJsonSafe(
-    `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(isbn)}&maxResults=3`
-  );
-  const gbVol = gbData?.items?.[0]?.volumeInfo;
-  if (gbVol) {
-    const year = extractYear(gbVol.publishedDate);
-    const publisher = gbVol.publisher ? String(gbVol.publisher).trim() : null;
-    result = {
-      found: true,
-      isbn,
-      title: gbVol.title ? String(gbVol.title).trim() : null,
-      author: Array.isArray(gbVol.authors) && gbVol.authors.length ? gbVol.authors.join(', ') : null,
-      language: mapLanguageCode(gbVol.language),
-      published_year: year,
-      edition_label: [publisher, year].filter(Boolean).join(' ') || null,
-      cover_url: pickGoogleCoverUrl(gbVol.imageLinks),
-    };
-  }
-
-  // 2. Fallback OpenLibrary (ak nenašiel knihu alebo chýba obálka)
-  if (!result.found) {
-    const olData = await fetchJsonSafe(`https://openlibrary.org/isbn/${encodeURIComponent(isbn)}.json`);
-    if (olData && olData.title) {
-      let author = null;
-      if (Array.isArray(olData.authors) && olData.authors[0]?.key) {
-        const aData = await fetchJsonSafe(`https://openlibrary.org${olData.authors[0].key}.json`);
-        if (aData?.name) author = String(aData.name).trim();
-      }
-      const year = extractYear(olData.publish_date);
-      const publisher = Array.isArray(olData.publishers) && olData.publishers[0]
-        ? String(olData.publishers[0]).trim()
-        : null;
+  // 1. Google Books (ISBN-13 -> ISBN-10 fallback)
+  for (const code of candidates) {
+    const gbRes = await fetchJsonWithMeta(
+      `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(code)}&maxResults=3`
+    );
+    debugInfo.google.status = gbRes.status;
+    const gbVol = gbRes.data?.items?.[0]?.volumeInfo;
+    if (gbVol) {
+      debugInfo.google.hits = gbRes.data.items.length;
+      const year = extractYear(gbVol.publishedDate);
+      const publisher = gbVol.publisher ? String(gbVol.publisher).trim() : null;
       result = {
         found: true,
         isbn,
-        title: String(olData.title).trim(),
-        author,
-        language: mapLanguageCode(olData.languages?.[0]?.key),
+        title: gbVol.title ? String(gbVol.title).trim() : null,
+        author: Array.isArray(gbVol.authors) && gbVol.authors.length ? gbVol.authors.join(', ') : null,
+        language: mapLanguageCode(gbVol.language),
         published_year: year,
         edition_label: [publisher, year].filter(Boolean).join(' ') || null,
-        cover_url: null,
+        cover_url: pickGoogleCoverUrl(gbVol.imageLinks),
       };
+      break;
     }
+    if (gbRes.status === 429) break;
   }
 
-  // OpenLibrary cover fallback
-  if (!result.cover_url) {
-    const olCover = `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(isbn)}-M.jpg`;
-    if (await openLibraryCoverExists(olCover)) {
-      result.cover_url = olCover;
-      result.found = true;
-    }
-  }
-
-  // 3. Fallback ObalkyKnih.cz (SK/CZ knihy — metadáta alebo iba obálka)
-  if (!result.found || !result.cover_url) {
-    const ok = await fetchObalkyKnihByIsbn(isbn);
-    if (ok) {
-      if (!result.found) {
-        result.found = true;
-        result.title = ok.title;
-        result.author = ok.author;
-        result.cover_url = ok.cover_url;
-      } else if (!result.cover_url && ok.cover_url) {
-        result.cover_url = ok.cover_url;
+  // 2. OpenLibrary (ISBN-13 -> ISBN-10 fallback)
+  if (!result.found) {
+    for (const code of candidates) {
+      const olRes = await fetchJsonWithMeta(`https://openlibrary.org/isbn/${encodeURIComponent(code)}.json`);
+      debugInfo.openlibrary.status = olRes.status;
+      const olData = olRes.data;
+      if (olData && olData.title) {
+        debugInfo.openlibrary.hits = 1;
+        let author = null;
+        if (Array.isArray(olData.authors) && olData.authors[0]?.key) {
+          const aData = await fetchJsonSafe(`https://openlibrary.org${olData.authors[0].key}.json`);
+          if (aData?.name) author = String(aData.name).trim();
+        }
+        const year = extractYear(olData.publish_date);
+        const publisher =
+          Array.isArray(olData.publishers) && olData.publishers[0]
+            ? String(olData.publishers[0]).trim()
+            : null;
+        result = {
+          found: true,
+          isbn,
+          title: String(olData.title).trim(),
+          author,
+          language: mapLanguageCode(olData.languages?.[0]?.key),
+          published_year: year,
+          edition_label: [publisher, year].filter(Boolean).join(' ') || null,
+          cover_url: null,
+        };
+        break;
       }
     }
   }
 
+  // OpenLibrary cover fallback (ISBN-13 -> ISBN-10)
+  if (!result.cover_url) {
+    for (const code of candidates) {
+      const olCover = `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(code)}-M.jpg`;
+      if (await openLibraryCoverExists(olCover)) {
+        result.cover_url = olCover;
+        result.found = true;
+        break;
+      }
+    }
+  }
+
+  // 3. ObalkyKnih.cz (SK/CZ knihy — metadáta alebo iba obálka)
+  if (!result.found || !result.cover_url || !result.title) {
+    for (const code of candidates) {
+      const ok = await fetchObalkyKnihByIsbn(code, debugInfo.obalkyknih);
+      if (ok) {
+        if (!result.cover_url && ok.cover_url) result.cover_url = ok.cover_url;
+        if (!result.title && ok.title) result.title = ok.title;
+        if (!result.author && ok.author) result.author = ok.author;
+        if (!result.published_year && ok.published_year) result.published_year = ok.published_year;
+        if (!result.edition_label && ok.edition_label) result.edition_label = ok.edition_label;
+        if (result.cover_url || result.title || result.author) {
+          result.found = true;
+        }
+        break;
+      }
+    }
+  }
+
+  if (debug) {
+    result.debug = debugInfo;
+  }
   return result;
 }
 
@@ -190,7 +355,6 @@ async function searchGoogleBooksCover(title, author) {
     if (url) return url;
   }
 
-  // Voľnejšie vyhľadávanie bez operátorov ak presné nenašlo obálku
   const looseQ = encodeURIComponent([title, author].filter(Boolean).join(' '));
   const looseData = await fetchJsonSafe(`https://www.googleapis.com/books/v1/volumes?q=${looseQ}&maxResults=5`);
   for (const item of looseData?.items || []) {
@@ -214,7 +378,6 @@ async function searchOpenLibraryCover(title, author) {
 }
 
 export async function searchCoverUrlForWork(work, isbns = []) {
-  // 1. Najprv ISBN z exemplárov
   for (const raw of isbns) {
     const cleaned = cleanIsbn(raw);
     if (!cleaned) continue;
@@ -222,17 +385,14 @@ export async function searchCoverUrlForWork(work, isbns = []) {
     if (res.cover_url) return res.cover_url;
   }
 
-  // 2. Google Books podľa title + author
   const byTitle = await searchGoogleBooksCover(work.title, work.author);
   if (byTitle) return byTitle;
 
-  // 3. Google Books podľa original_title + author
   if (work.original_title && work.original_title.trim() !== work.title.trim()) {
     const byOrig = await searchGoogleBooksCover(work.original_title, work.author);
     if (byOrig) return byOrig;
   }
 
-  // 4. Fallback OpenLibrary
   const olByTitle = await searchOpenLibraryCover(work.title, work.author);
   if (olByTitle) return olByTitle;
 
@@ -244,11 +404,11 @@ export async function searchCoverUrlForWork(work, isbns = []) {
   return null;
 }
 
-export async function handleLookupIsbn(rawIsbn) {
+export async function handleLookupIsbn(rawIsbn, { debug = false } = {}) {
   const cleaned = cleanIsbn(rawIsbn);
   if (cleaned.length !== 10 && cleaned.length !== 13) {
     return err('Neplatné ISBN (očakávam 10 alebo 13 znakov).', 400);
   }
-  const data = await lookupByIsbn(cleaned);
+  const data = await lookupByIsbn(cleaned, { debug });
   return json(data);
 }

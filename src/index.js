@@ -60,7 +60,8 @@ export default {
       // ISBN lookup
       if (pathname.startsWith('/api/isbn/') && method === 'GET') {
         const isbn = decodeURIComponent(pathname.slice('/api/isbn/'.length));
-        return await handleLookupIsbn(isbn);
+        const debug = url.searchParams.get('debug') === '1';
+        return await handleLookupIsbn(isbn, { debug });
       }
 
       // Dashboard

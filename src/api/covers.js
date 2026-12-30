@@ -1,5 +1,5 @@
 import { err, json } from '../utils/normalize.js';
-import { searchCoverUrlForWork } from './isbn.js';
+import { APP_REFERER, EXTERNAL_USER_AGENT, searchCoverUrlForWork } from './isbn.js';
 
 const MAX_COVER_BYTES = 2 * 1024 * 1024; // 2 MB
 
@@ -71,8 +71,8 @@ async function fetchCoverImage(coverUrl) {
     const res = await fetch(parsed.toString(), {
       redirect: 'follow',
       headers: {
-        'user-agent': 'Kniznica/1.0 (kniznica.olexicak.link)',
-        referer: 'https://kniznica.olexicak.link/',
+        'User-Agent': EXTERNAL_USER_AGENT,
+        Referer: APP_REFERER,
       },
     });
     if (!res.ok) return null;
