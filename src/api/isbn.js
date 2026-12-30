@@ -401,14 +401,23 @@ function extractAuthorSurname(author) {
   return tokens.length ? tokens[tokens.length - 1] : '';
 }
 
+function surnameMatches(haystack, surname) {
+  if (!surname || !haystack) return false;
+  if (haystack.includes(surname)) return true;
+  if (surname.length >= 6 && surname.endsWith('ova')) {
+    return haystack.includes(surname.slice(0, -3));
+  }
+  return false;
+}
+
 function scoreKnihovnyRecord(rec, { authorSurname, language, editionYear, editionTokens }) {
   let score = 0;
 
   if (authorSurname) {
     const primary = normalizeText(Object.keys(rec.authors?.primary || {}).join(' '));
     const secondary = normalizeText(Object.keys(rec.authors?.secondary || {}).join(' '));
-    if (primary.includes(authorSurname)) score += 10;
-    else if (secondary.includes(authorSurname)) score += 4;
+    if (surnameMatches(primary, authorSurname)) score += 10;
+    else if (surnameMatches(secondary, authorSurname)) score += 4;
     else score -= 8;
   }
 
@@ -433,7 +442,7 @@ function scoreKnihovnyRecord(rec, { authorSurname, language, editionYear, editio
   return score;
 }
 
-async function queryKnihovnyIsbns(queryTitle, { author = null, language = null, edition_label = null } = {}) {
+async function queryKnihovnyIsbns(queryTitle, { author = null, language = null, edition_label = null, debugOut = null } = {}) {
   if (!queryTitle || !String(queryTitle).trim()) return [];
 
   const params = new URLSearchParams({
@@ -445,8 +454,12 @@ async function queryKnihovnyIsbns(queryTitle, { author = null, language = null, 
     params.append('field[]', f);
   }
 
-  const data = await fetchJsonSafe(`https://www.knihovny.cz/api/v1/search?${params}`);
-  const records = Array.isArray(data?.records) ? data.records : [];
+  const res = await fetchJsonWithMeta(`https://www.knihovny.cz/api/v1/search?${params}`);
+  const records = Array.isArray(res.data?.records) ? res.data.records : [];
+  if (debugOut) {
+    debugOut.knihovny_status = res.status;
+    debugOut.knihovny_records = records.length;
+  }
   if (!records.length) return [];
 
   const authorSurname = extractAuthorSurname(author);
@@ -487,14 +500,16 @@ async function queryKnihovnyIsbns(queryTitle, { author = null, language = null, 
   return unique;
 }
 
-async function fetchFirstObalkyKnihCover(isbns) {
+async function fetchFirstObalkyKnihCover(isbns, debugOut = null) {
   if (!Array.isArray(isbns) || !isbns.length) return null;
   const batch = isbns.slice(0, 5);
+  if (debugOut) debugOut.knihovny_isbns = batch;
 
   const apiUrl = `https://cache.obalkyknih.cz/api/books?multi=${encodeURIComponent(
     JSON.stringify(batch.map((isbn) => ({ isbn })))
   )}`;
   const apiRes = await fetchJsonWithMeta(apiUrl, { Referer: APP_REFERER });
+  if (debugOut) debugOut.obalky_api_status = apiRes.status;
   if (apiRes.ok && Array.isArray(apiRes.data)) {
     for (const item of apiRes.data) {
       const cover = toHttpsUrl(
@@ -510,12 +525,13 @@ async function fetchFirstObalkyKnihCover(isbns) {
 
   for (const isbn of batch) {
     const viewRes = await fetchObalkyKnihView(isbn);
+    if (debugOut) debugOut.obalky_view_status = viewRes.status;
     if (viewRes.data?.cover_url) return viewRes.data.cover_url;
   }
   return null;
 }
 
-async function searchKnihovnyCover(work, context = {}) {
+async function searchKnihovnyCover(work, context = {}, debugOut = null) {
   const title = work?.title ? String(work.title).trim() : '';
   const orig = work?.original_title ? String(work.original_title).trim() : '';
   const isEn = String(context.language || '').trim().toUpperCase() === 'EN';
@@ -534,15 +550,16 @@ async function searchKnihovnyCover(work, context = {}) {
       author: work?.author || null,
       language: context.language || null,
       edition_label: context.edition_label || null,
+      debugOut,
     });
     if (!isbns.length) continue;
-    const coverUrl = await fetchFirstObalkyKnihCover(isbns);
+    const coverUrl = await fetchFirstObalkyKnihCover(isbns, debugOut);
     if (coverUrl) return coverUrl;
   }
   return null;
 }
 
-export async function searchCoverUrlForWork(work, isbns = [], context = {}) {
+export async function searchCoverUrlForWork(work, isbns = [], context = {}, debugOut = null) {
   for (const raw of isbns) {
     const cleaned = cleanIsbn(raw);
     if (!cleaned) continue;
@@ -550,7 +567,7 @@ export async function searchCoverUrlForWork(work, isbns = [], context = {}) {
     if (res.cover_url) return res.cover_url;
   }
 
-  const knihovnyCover = await searchKnihovnyCover(work, context);
+  const knihovnyCover = await searchKnihovnyCover(work, context, debugOut);
   if (knihovnyCover) return knihovnyCover;
 
   const byTitle = await searchGoogleBooksCover(work.title, work.author);

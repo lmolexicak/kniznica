@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=4';
+import { api } from '../api.js?v=7';
 import { closeIsbnScanner, isIsbnScannerSupported, openIsbnScanner } from '../isbnScanner.js?v=6';
-import { readCopyForm } from '../modalsEdit.js?v=6';
+import { readCopyForm } from '../modalsEdit.js?v=7';
 import {
   bindOwnerSelectors,
   debounce,

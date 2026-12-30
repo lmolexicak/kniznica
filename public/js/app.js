@@ -1,11 +1,11 @@
 import { clearBackLayers, popBackLayer, pushBackLayer } from './backStack.js';
-import { initModalEvents, setModalNavigator } from './modals.js?v=6';
-import { openImportModal } from './modalsEdit.js?v=6';
+import { initModalEvents, setModalNavigator } from './modals.js?v=7';
+import { openImportModal } from './modalsEdit.js?v=7';
 import { initThemeToggle } from './utils.js?v=4';
 import { renderLibraryView } from './views/library.js?v=6';
 import { renderSeriesView } from './views/series.js?v=6';
 import { renderListsView } from './views/lists.js?v=6';
-import { renderAddImportView } from './views/addImport.js?v=6';
+import { renderAddImportView } from './views/addImport.js?v=7';
 
 const state = {
   tab: 'library',

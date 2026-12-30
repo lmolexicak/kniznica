@@ -59,7 +59,11 @@ export const api = {
   importCommit: (payload) => request('/api/import/commit', { method: 'POST', body: JSON.stringify(payload) }),
 
   lookupIsbn: (isbn) => request(`/api/isbn/${encodeURIComponent(isbn)}`),
-  autoCover: (workId) => request(`/api/works/${workId}/cover-auto`, { method: 'POST' }),
+  autoCover: (workId, candidateIsbns = []) =>
+    request(`/api/works/${workId}/cover-auto`, {
+      method: 'POST',
+      body: JSON.stringify({ candidate_isbns: candidateIsbns }),
+    }),
   uploadCover: async (workId, blob) => {
     const res = await fetch(`/api/works/${workId}/cover-upload`, {
       method: 'POST',
@@ -72,7 +76,11 @@ export const api = {
   },
   deleteCover: (workId) => request(`/api/works/${workId}/cover`, { method: 'DELETE' }),
 
-  autoCopyCover: (copyId) => request(`/api/copies/${copyId}/cover-auto`, { method: 'POST' }),
+  autoCopyCover: (copyId, candidateIsbns = []) =>
+    request(`/api/copies/${copyId}/cover-auto`, {
+      method: 'POST',
+      body: JSON.stringify({ candidate_isbns: candidateIsbns }),
+    }),
   uploadCopyCover: async (copyId, blob) => {
     const res = await fetch(`/api/copies/${copyId}/cover-upload`, {
       method: 'POST',

@@ -100,7 +100,7 @@ export default {
       }
       const workCoverAutoMatch = pathname.match(/^\/api\/works\/(\d+)\/cover-auto$/);
       if (workCoverAutoMatch && method === 'POST') {
-        return await handleAutoCover(Number(workCoverAutoMatch[1]), env);
+        return await handleAutoCover(Number(workCoverAutoMatch[1]), env, request);
       }
       const workCoverUploadMatch = pathname.match(/^\/api\/works\/(\d+)\/cover-upload$/);
       if (workCoverUploadMatch && method === 'POST') {
@@ -124,7 +124,7 @@ export default {
       }
       const copyCoverAutoMatch = pathname.match(/^\/api\/copies\/(\d+)\/cover-auto$/);
       if (copyCoverAutoMatch && method === 'POST') {
-        return await handleAutoCopyCover(Number(copyCoverAutoMatch[1]), env);
+        return await handleAutoCopyCover(Number(copyCoverAutoMatch[1]), env, request);
       }
       const copyCoverUploadMatch = pathname.match(/^\/api\/copies\/(\d+)\/cover-upload$/);
       if (copyCoverUploadMatch && method === 'POST') {

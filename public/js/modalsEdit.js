@@ -1,7 +1,8 @@
-import { api } from './api.js?v=4';
+import { api } from './api.js?v=7';
 import { popBackLayer, pushBackLayer } from './backStack.js';
 import { isIsbnScannerSupported, openIsbnScanner } from './isbnScanner.js?v=6';
-import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=6';
+import { findKnihovnyCandidateIsbns } from './knihovnyLookup.js?v=7';
+import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=7';
 import {
   STATUS_LABELS,
   bindOwnerSelectors,
@@ -134,7 +135,18 @@ export function openCopyEditModal(work, copy, onSaved) {
         autoBtn.disabled = true;
         autoBtn.textContent = 'Hľadám…';
         try {
-          const res = await api.autoCopyCover(currentCopy.id);
+          const formEl = document.getElementById('sub-copy-form');
+          const typedIsbn = formEl?.isbn?.value?.trim() || currentCopy.isbn || '';
+          const candidateIsbns = typedIsbn
+            ? [typedIsbn]
+            : await findKnihovnyCandidateIsbns({
+                title: work.title,
+                original_title: work.original_title,
+                author: work.author,
+                language: formEl?.language?.value || currentCopy.language,
+                edition_label: formEl?.edition_label?.value || currentCopy.edition_label,
+              });
+          const res = await api.autoCopyCover(currentCopy.id, candidateIsbns);
           if (res.found) {
             showToast('Obálka exemplára uložená');
             currentCopy = { ...currentCopy, cover_r2_key: res.cover_r2_key };
@@ -399,7 +411,16 @@ export function openWorkEditModal(work, seriesList, onSaved) {
       autoBtn.disabled = true;
       autoBtn.textContent = 'Hľadám…';
       try {
-        const res = await api.autoCover(currentWork.id);
+        const formEl = document.getElementById('sub-work-form');
+        const firstCopy = currentWork.copies?.[0] || {};
+        const candidateIsbns = await findKnihovnyCandidateIsbns({
+          title: formEl?.title?.value || currentWork.title,
+          original_title: formEl?.original_title?.value || currentWork.original_title,
+          author: formEl?.author?.value || currentWork.author,
+          language: firstCopy.language || '',
+          edition_label: firstCopy.edition_label || '',
+        });
+        const res = await api.autoCover(currentWork.id, candidateIsbns);
         if (res.found) {
           showToast('Záložná obálka uložená');
           render({ ...currentWork, cover_r2_key: res.cover_r2_key });

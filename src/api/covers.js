@@ -1,5 +1,20 @@
-import { err, json } from '../utils/normalize.js';
-import { APP_REFERER, EXTERNAL_USER_AGENT, searchCoverUrlForWork } from './isbn.js';
+import { err, json, parseJsonBody } from '../utils/normalize.js';
+import { APP_REFERER, EXTERNAL_USER_AGENT, cleanIsbn, searchCoverUrlForWork } from './isbn.js';
+
+async function readCandidateIsbns(request) {
+  if (!request) return [];
+  const body = await parseJsonBody(request);
+  if (!Array.isArray(body?.candidate_isbns)) return [];
+  const unique = [];
+  for (const raw of body.candidate_isbns) {
+    const cleaned = cleanIsbn(raw);
+    if ((cleaned.length === 10 || cleaned.length === 13) && !unique.includes(cleaned)) {
+      unique.push(cleaned);
+      if (unique.length >= 5) break;
+    }
+  }
+  return unique;
+}
 
 const MAX_COVER_BYTES = 2 * 1024 * 1024; // 2 MB
 
@@ -189,31 +204,47 @@ export async function applyCopyCoverFromUrl(copy, coverUrl, env, { replace = fal
   return { updated: true, cover_r2_key: newKey };
 }
 
-export async function handleAutoCover(workId, env) {
+export async function handleAutoCover(workId, env, request = null) {
   const work = await env.DB.prepare('SELECT * FROM works WHERE id = ?').bind(workId).first();
   if (!work) return err('Dielo neexistuje.', 404);
+
+  const debug = request ? new URL(request.url).searchParams.get('debug') === '1' : false;
+  const candidateIsbns = await readCandidateIsbns(request);
 
   const copiesRes = await env.DB.prepare(
     'SELECT isbn, language, edition_label FROM copies WHERE work_id = ? ORDER BY id ASC'
   ).bind(workId).all();
   const copyRows = copiesRes.results || [];
-  const isbns = copyRows.map((r) => r.isbn).filter((v) => v && String(v).trim());
+  const dbIsbns = copyRows.map((r) => cleanIsbn(r.isbn)).filter((v) => v.length === 10 || v.length === 13);
+  const isbns = [...new Set([...dbIsbns, ...candidateIsbns])];
   const firstCopy = copyRows[0] || {};
+  const debugOut = debug ? { candidateIsbns } : null;
 
-  const coverUrl = await searchCoverUrlForWork(work, isbns, {
-    language: firstCopy.language || null,
-    edition_label: firstCopy.edition_label || null,
-  });
+  const coverUrl = await searchCoverUrlForWork(
+    work,
+    isbns,
+    {
+      language: firstCopy.language || null,
+      edition_label: firstCopy.edition_label || null,
+    },
+    debugOut
+  );
   if (!coverUrl) {
-    return json({ found: false, cover_r2_key: work.cover_r2_key, message: 'Obálka sa nenašla.' });
+    const body = { found: false, cover_r2_key: work.cover_r2_key, message: 'Obálka sa nenašla.' };
+    if (debug) body.debug = debugOut;
+    return json(body);
   }
 
   const applied = await applyCoverFromUrl(work, coverUrl, env, { replace: true });
   if (!applied.updated) {
-    return json({ found: false, cover_r2_key: work.cover_r2_key, message: 'Obálku sa nepodarilo stiahnuť.' });
+    const body = { found: false, cover_r2_key: work.cover_r2_key, message: 'Obálku sa nepodarilo stiahnuť.' };
+    if (debug) body.debug = { ...debugOut, coverUrl };
+    return json(body);
   }
 
-  return json({ found: true, cover_r2_key: applied.cover_r2_key, url: `/assets/covers/${applied.cover_r2_key}` });
+  const body = { found: true, cover_r2_key: applied.cover_r2_key, url: `/assets/covers/${applied.cover_r2_key}` };
+  if (debug) body.debug = { ...debugOut, coverUrl };
+  return json(body);
 }
 
 export async function handleUploadWorkCover(workId, request, env) {
@@ -249,7 +280,7 @@ export async function handleDeleteWorkCover(workId, env) {
   return json({ deleted: true, work_id: workId });
 }
 
-export async function handleAutoCopyCover(copyId, env) {
+export async function handleAutoCopyCover(copyId, env, request = null) {
   const row = await env.DB.prepare(
     `SELECT c.id, c.work_id, c.isbn, c.language, c.edition_label, c.cover_r2_key,
             w.title, w.original_title, w.author, w.cover_r2_key AS work_cover_r2_key
@@ -259,7 +290,9 @@ export async function handleAutoCopyCover(copyId, env) {
   ).bind(copyId).first();
   if (!row) return err('Exemplár neexistuje.', 404);
 
-  const isbns = row.isbn && String(row.isbn).trim() ? [row.isbn] : [];
+  const candidateIsbns = await readCandidateIsbns(request);
+  const dbIsbns = row.isbn && String(row.isbn).trim() ? [cleanIsbn(row.isbn)] : [];
+  const isbns = [...new Set([...dbIsbns, ...candidateIsbns])].filter((v) => v.length === 10 || v.length === 13);
   const coverUrl = await searchCoverUrlForWork(
     { title: row.title, original_title: row.original_title, author: row.author },
     isbns,
