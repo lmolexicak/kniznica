@@ -1,6 +1,6 @@
-import { api } from './api.js?v=7';
+import { api } from './api.js?v=8';
 import { popBackLayer, pushBackLayer } from './backStack.js';
-import { openCopyEditModal, openWorkEditModal } from './modalsEdit.js?v=7';
+import { openCopyEditModal, openWorkEditModal } from './modalsEdit.js?v=8';
 import {
   OWNERS,
   READING_LABELS,
@@ -145,8 +145,8 @@ function renderWorkDetail(work, seriesList, onChanged) {
         <div class="detail-hero-info">
           ${work.series_id && seriesLabel ? `
             <div>
-              <button type="button" class="badge badge-series badge-clickable" id="detail-series-btn">
-                ${esc(seriesLabel)}
+              <button type="button" class="badge badge-series badge-clickable" id="detail-series-btn" title="Otvoriť celú sériu">
+                ${esc(seriesLabel)} &raquo;
               </button>
             </div>
           ` : ''}

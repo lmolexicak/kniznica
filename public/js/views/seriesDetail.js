@@ -1,6 +1,6 @@
-import { api } from '../api.js?v=4';
+import { api } from '../api.js?v=8';
 import { popBackLayer } from '../backStack.js';
-import { openWorkModal } from '../modals.js?v=6';
+import { openWorkModal } from '../modals.js?v=8';
 import { esc, renderCover, renderOwnerDots, showToast } from '../utils.js?v=4';
 
 function buildEditionChips(works) {
