@@ -1,5 +1,5 @@
-import { renderAntikvariatView } from './antikvariat.js?v=8';
-import { renderVechslView } from './vechsl.js?v=8';
+import { renderAntikvariatView } from './antikvariat.js?v=9';
+import { renderVechslView } from './vechsl.js?v=9';
 
 export function renderListsView(root, state) {
   let sub = state.listsSubTab === 'vechsl' ? 'vechsl' : 'antikvariat';

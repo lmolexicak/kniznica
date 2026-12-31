@@ -280,6 +280,31 @@ export async function handleDeleteWorkCover(workId, env) {
   return json({ deleted: true, work_id: workId });
 }
 
+export async function handleSetWorkCoverFromCopy(workId, copyId, env) {
+  const [work, copy] = await Promise.all([
+    env.DB.prepare('SELECT id, cover_r2_key FROM works WHERE id = ?').bind(workId).first(),
+    env.DB.prepare('SELECT id, work_id, cover_r2_key FROM copies WHERE id = ? AND work_id = ?').bind(copyId, workId).first(),
+  ]);
+  if (!work) return err('Dielo neexistuje.', 404);
+  if (!copy) return err('Exemplár neexistuje.', 404);
+  if (!copy.cover_r2_key) return err('Exemplár nemá priradenú obálku.', 400);
+
+  await env.DB.prepare('UPDATE works SET cover_r2_key = ? WHERE id = ?')
+    .bind(copy.cover_r2_key, workId)
+    .run();
+
+  if (work.cover_r2_key && work.cover_r2_key !== copy.cover_r2_key) {
+    await deleteCoverIfUnused(work.cover_r2_key, env);
+  }
+
+  return json({
+    work_id: workId,
+    copy_id: copyId,
+    cover_r2_key: copy.cover_r2_key,
+    url: `/assets/covers/${copy.cover_r2_key}`,
+  });
+}
+
 export async function handleAutoCopyCover(copyId, env, request = null) {
   const row = await env.DB.prepare(
     `SELECT c.id, c.work_id, c.isbn, c.language, c.edition_label, c.cover_r2_key,

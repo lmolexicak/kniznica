@@ -1,8 +1,8 @@
-import { api } from './api.js?v=8';
+import { api } from './api.js?v=9';
 import { popBackLayer, pushBackLayer } from './backStack.js';
 import { isIsbnScannerSupported, openIsbnScanner } from './isbnScanner.js?v=6';
 import { findKnihovnyCandidateIsbns } from './knihovnyLookup.js?v=7';
-import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=8';
+import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=9';
 import {
   STATUS_LABELS,
   bindOwnerSelectors,
@@ -81,6 +81,7 @@ export function openCopyEditModal(work, copy, onSaved) {
   const layerId = 'copy-edit-modal';
   let pendingCoverUrl = null;
   let langManuallyChanged = false;
+  let workMainCoverKey = work?.display_cover_r2_key || work?.cover_r2_key || null;
 
   function renderCoverSection(currentCopy) {
     const coverContainer = document.getElementById('copy-cover-section');
@@ -113,6 +114,11 @@ export function openCopyEditModal(work, copy, onSaved) {
               <button type="button" class="btn btn-sm" id="copy-cover-auto">Nájsť automaticky</button>
               <button type="button" class="btn btn-sm" id="copy-cover-upload-btn">Odfotiť / Nahrať fotku</button>
               <input type="file" id="copy-cover-file" accept="image/*" style="display:none;">
+              ${currentCopy.cover_r2_key && workMainCoverKey === currentCopy.cover_r2_key
+                ? '<span class="badge badge-main-cover">★ Hlavná obálka</span>'
+                : (currentCopy.cover_r2_key
+                    ? '<button type="button" class="btn btn-sm" id="copy-cover-set-main">☆ Nastaviť ako hlavnú</button>'
+                    : '')}
               ${currentCopy.cover_r2_key ? `<button type="button" class="btn btn-sm btn-danger" id="copy-cover-delete">Odstrániť</button>` : ''}
             </div>
             <div class="muted" style="font-size:0.75rem;">Fotka sa zmenší na max. 400 px šírku.</div>
@@ -187,6 +193,21 @@ export function openCopyEditModal(work, copy, onSaved) {
           fileInput.value = '';
         }
       };
+
+      document.getElementById('copy-cover-set-main')?.addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        try {
+          const res = await api.setWorkCoverFromCopy(work.id, currentCopy.id);
+          workMainCoverKey = res.cover_r2_key;
+          showToast('Hlavná obálka diela nastavená');
+          renderCoverSection(currentCopy);
+          onSaved?.();
+        } catch (err) {
+          showToast(err?.message || 'Nepodarilo sa nastaviť hlavnú obálku');
+          btn.disabled = false;
+        }
+      });
 
       document.getElementById('copy-cover-delete')?.addEventListener('click', async (e) => {
         if (!confirm('Odstrániť obálku tohto exemplára?')) return;
@@ -363,13 +384,14 @@ export function openWorkEditModal(work, seriesList, onSaved) {
         <div class="cover-editor">
           ${renderCover(currentWork, { size: 'sm', coverKey: currentWork.cover_r2_key || null })}
           <div class="stack" style="flex:1;gap:0.35rem;">
-            <div class="section-heading" style="margin:0;">Záložná obálka diela (pre chýbajúce kusy)</div>
+            <div class="section-heading" style="margin:0;">Hlavná obálka diela</div>
             <div class="row">
               <button type="button" class="btn btn-sm" id="work-cover-auto">Nájsť automaticky</button>
               <button type="button" class="btn btn-sm" id="work-cover-upload-btn">Odfotiť / Nahrať</button>
               <input type="file" id="work-cover-file" accept="image/*" style="display:none;">
               ${currentWork.cover_r2_key ? `<button type="button" class="btn btn-sm btn-danger" id="work-cover-delete">Odstrániť</button>` : ''}
             </div>
+            ${!currentWork.cover_r2_key ? '<div class="muted" style="font-size:0.75rem;">Ak nie je nastavená, použije sa obálka prvého exemplára.</div>' : ''}
           </div>
         </div>
 
@@ -422,7 +444,7 @@ export function openWorkEditModal(work, seriesList, onSaved) {
         });
         const res = await api.autoCover(currentWork.id, candidateIsbns);
         if (res.found) {
-          showToast('Záložná obálka uložená');
+          showToast('Hlavná obálka uložená');
           render({ ...currentWork, cover_r2_key: res.cover_r2_key });
           onSaved?.();
         } else {
@@ -448,7 +470,7 @@ export function openWorkEditModal(work, seriesList, onSaved) {
       try {
         const blob = await resizeImageForUpload(file, 400, 0.82);
         const res = await api.uploadCover(currentWork.id, blob);
-        showToast('Záložná obálka nahratá');
+        showToast('Hlavná obálka nahratá');
         render({ ...currentWork, cover_r2_key: res.cover_r2_key });
         onSaved?.();
       } catch (e) {
@@ -461,7 +483,7 @@ export function openWorkEditModal(work, seriesList, onSaved) {
     };
 
     document.getElementById('work-cover-delete')?.addEventListener('click', async (e) => {
-      if (!confirm('Odstrániť záložnú obálku diela?')) return;
+      if (!confirm('Odstrániť hlavnú obálku diela?')) return;
       e.currentTarget.disabled = true;
       try {
         await api.deleteCover(currentWork.id);

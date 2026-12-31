@@ -30,6 +30,7 @@ import {
   handleDeleteCopyCover,
   handleDeleteWorkCover,
   handleGetCover,
+  handleSetWorkCoverFromCopy,
   handleUploadCopyCover,
   handleUploadWorkCover,
 } from './api/covers.js';
@@ -105,6 +106,10 @@ export default {
       const workCoverUploadMatch = pathname.match(/^\/api\/works\/(\d+)\/cover-upload$/);
       if (workCoverUploadMatch && method === 'POST') {
         return await handleUploadWorkCover(Number(workCoverUploadMatch[1]), request, env);
+      }
+      const workCoverFromCopyMatch = pathname.match(/^\/api\/works\/(\d+)\/cover-from-copy\/(\d+)$/);
+      if (workCoverFromCopyMatch && method === 'PUT') {
+        return await handleSetWorkCoverFromCopy(Number(workCoverFromCopyMatch[1]), Number(workCoverFromCopyMatch[2]), env);
       }
       const workCoverDeleteMatch = pathname.match(/^\/api\/works\/(\d+)\/cover$/);
       if (workCoverDeleteMatch && method === 'DELETE') {

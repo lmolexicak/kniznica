@@ -1,7 +1,14 @@
-import { api } from '../api.js?v=8';
+import { api } from '../api.js?v=9';
 import { popBackLayer } from '../backStack.js';
-import { openWorkModal } from '../modals.js?v=8';
-import { esc, renderCover, renderOwnerDots, showToast } from '../utils.js?v=4';
+import { openWorkModal } from '../modals.js?v=9';
+import {
+  bindOwnerSelectors,
+  esc,
+  renderCover,
+  renderOwnerDots,
+  renderOwnerSelector,
+  showToast,
+} from '../utils.js?v=4';
 
 function buildEditionChips(works) {
   const langWorks = new Map();
@@ -87,6 +94,7 @@ export function renderSeriesDetailView({
     ? { type: initialEditionFilter.type, key: initialEditionFilter.key }
     : { type: 'all', key: '' };
   let seriesData = null;
+  let showEditSeries = false;
   let showGenSlots = false;
   let loadSeq = 0;
 
@@ -130,17 +138,23 @@ export function renderSeriesDetailView({
       ? workStates.filter((x) => !x.isOwned)
       : workStates;
 
+    const subtitle = [series.universe, series.default_author].filter(Boolean).join(' · ');
+
     root.innerHTML = `
       <div class="series-detail-header">
         <button class="icon-btn" id="back-to-series" type="button" aria-label="Späť na série">←</button>
         <div style="flex:1;min-width:0;">
           <h2 class="series-detail-title">${esc(series.name)}</h2>
-          ${series.default_author ? `<div class="muted">${esc(series.default_author)}</div>` : ''}
+          ${subtitle ? `<div class="muted">${esc(subtitle)}</div>` : ''}
         </div>
         <div class="row" style="gap:0.25rem;">${renderOwnerDots(series.owner_tags)}</div>
         <div class="menu-wrap">
           <button id="series-more-btn" class="icon-btn" type="button" aria-label="Ďalšie akcie" aria-haspopup="menu" aria-expanded="false">⋮</button>
           <div id="series-more-menu" class="topbar-menu" role="menu">
+            <button id="series-edit-toggle" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-icon">✎</span>
+              <span>Upraviť sériu</span>
+            </button>
             <button id="series-add-book-btn" class="menu-item" type="button" role="menuitem">
               <span class="menu-item-icon">+</span>
               <span>Pridať knihu do série</span>
@@ -156,6 +170,30 @@ export function renderSeriesDetailView({
           </div>
         </div>
       </div>
+
+      ${showEditSeries ? `
+        <form id="edit-series-form" class="card stack" style="margin-bottom:0.85rem;">
+          <div class="row-between">
+            <strong style="font-size:0.86rem;">Upraviť sériu</strong>
+            <button type="button" class="icon-btn" id="close-edit-series" aria-label="Zavrieť" style="width:28px;height:28px;font-size:1rem;">×</button>
+          </div>
+          <div class="form-grid">
+            <div><label>Názov série *</label><input name="name" type="text" required value="${esc(series.name || '')}"></div>
+            <div><label>Univerzum / skupina</label><input name="universe" type="text" value="${esc(series.universe || '')}" placeholder="napr. Discworld, DC, Marvel"></div>
+            <div><label>Predvolený autor</label><input name="default_author" type="text" value="${esc(series.default_author || '')}" placeholder="napr. Terry Pratchett"></div>
+            <div><label>Plánovaný počet dielov</label><input name="total_planned" type="number" min="1" value="${esc(series.total_planned ?? '')}" placeholder="napr. 41"></div>
+            <div>
+              <label>Vlastníci</label>
+              ${renderOwnerSelector(series.owner_tags || 'M', 'owner_tags')}
+            </div>
+            <div><label>Poznámka</label><input name="notes" type="text" value="${esc(series.notes || '')}" placeholder="Voliteľná poznámka k sérii"></div>
+          </div>
+          <div class="row">
+            <button class="btn btn-primary btn-sm" type="submit">Uložiť zmeny</button>
+            <button class="btn btn-sm" type="button" id="cancel-edit-series">Zrušiť</button>
+          </div>
+        </form>
+      ` : ''}
 
       ${showGenSlots ? `
         <form id="gen-slots-form" class="card stack" style="margin-bottom:0.85rem;">
@@ -178,6 +216,7 @@ export function renderSeriesDetailView({
           <span>Chýba: ${missingCount}</span>
         </div>
         <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        ${series.notes ? `<div class="muted" style="font-size:0.82rem;margin-top:0.5rem;">${esc(series.notes)}</div>` : ''}
 
         ${chips.length ? `
           <div class="edition-filter-bar" role="tablist" aria-label="Filter vydaní a jazykov">
@@ -200,7 +239,9 @@ export function renderSeriesDetailView({
           ${visible.map(({ work: w, matchingCopy, isOwned }) => {
             const label = w.series_label || (w.series_order !== null ? String(w.series_order) : '—');
             if (isOwned) {
-              const coverKey = matchingCopy?.cover_r2_key || w.display_cover_r2_key || w.cover_r2_key || null;
+              const coverKey = editionFilter.type !== 'all'
+                ? (matchingCopy?.cover_r2_key || w.display_cover_r2_key || w.cover_r2_key || null)
+                : (w.display_cover_r2_key || w.cover_r2_key || null);
               return `
                 <article class="cover-tile" data-work-id="${w.id}">
                   <div class="cover-tile-media">
@@ -254,6 +295,40 @@ export function renderSeriesDetailView({
       }
     };
 
+    document.getElementById('series-edit-toggle').onclick = () => {
+      closeMoreMenu();
+      showEditSeries = !showEditSeries;
+      if (showEditSeries) showGenSlots = false;
+      renderUi();
+    };
+
+    if (showEditSeries) {
+      bindOwnerSelectors(root);
+      const closeEdit = () => {
+        showEditSeries = false;
+        renderUi();
+      };
+      document.getElementById('close-edit-series')?.addEventListener('click', closeEdit);
+      document.getElementById('cancel-edit-series')?.addEventListener('click', closeEdit);
+      document.getElementById('edit-series-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const form = e.target;
+        const submitBtn = form.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          const fd = new FormData(form);
+          await api.updateSeries(series.id, Object.fromEntries(fd.entries()));
+          showToast('Séria upravená');
+          showEditSeries = false;
+          onMutated?.();
+          loadAndRender();
+        } catch (err) {
+          showToast(err.message || 'Nepodarilo sa uložiť sériu');
+          if (submitBtn) submitBtn.disabled = false;
+        }
+      });
+    }
+
     document.getElementById('series-add-book-btn').onclick = () => {
       closeMoreMenu();
       const orders = works
@@ -271,6 +346,7 @@ export function renderSeriesDetailView({
     document.getElementById('series-gen-slots-toggle').onclick = () => {
       closeMoreMenu();
       showGenSlots = !showGenSlots;
+      if (showGenSlots) showEditSeries = false;
       renderUi();
     };
 

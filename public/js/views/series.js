@@ -1,4 +1,4 @@
-import { api } from '../api.js?v=8';
+import { api } from '../api.js?v=9';
 import { pushBackLayer } from '../backStack.js';
 import {
   OWNERS,
@@ -11,7 +11,7 @@ import {
   saveSort,
   showToast,
 } from '../utils.js?v=4';
-import { renderSeriesDetailView } from './seriesDetail.js?v=8';
+import { renderSeriesDetailView } from './seriesDetail.js?v=10';
 
 const SERIES_SORT_OPTIONS = [
   { value: 'name', label: 'Názov A–Z' },

@@ -1,5 +1,5 @@
-import { api } from '../api.js?v=8';
-import { openWorkModal } from '../modals.js?v=8';
+import { api } from '../api.js?v=9';
+import { openWorkModal } from '../modals.js?v=9';
 import { esc, renderCopyBadge, showToast } from '../utils.js?v=4';
 
 export function renderVechslView(root) {

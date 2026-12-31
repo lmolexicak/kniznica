@@ -16,11 +16,12 @@ import { deleteCoverIfUnused, saveCopyCoverFromUrl, saveCoverFromUrl } from './c
 import { cleanIsbn } from './isbn.js';
 
 export function computeDisplayCoverKey(work, copies = []) {
+  if (work?.cover_r2_key) return work.cover_r2_key;
   const ownedWithCover = copies.find((c) => c.status === 'owned' && c.cover_r2_key);
   if (ownedWithCover) return ownedWithCover.cover_r2_key;
   const anyWithCover = copies.find((c) => c.cover_r2_key);
   if (anyWithCover) return anyWithCover.cover_r2_key;
-  return work?.cover_r2_key || null;
+  return null;
 }
 
 export async function attachWorkRelations(db, works) {

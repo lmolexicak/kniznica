@@ -75,6 +75,8 @@ export const api = {
     return data;
   },
   deleteCover: (workId) => request(`/api/works/${workId}/cover`, { method: 'DELETE' }),
+  setWorkCoverFromCopy: (workId, copyId) =>
+    request(`/api/works/${workId}/cover-from-copy/${copyId}`, { method: 'PUT' }),
 
   autoCopyCover: (copyId, candidateIsbns = []) =>
     request(`/api/copies/${copyId}/cover-auto`, {

@@ -1,6 +1,6 @@
-import { api } from './api.js?v=8';
+import { api } from './api.js?v=9';
 import { popBackLayer, pushBackLayer } from './backStack.js';
-import { openCopyEditModal, openWorkEditModal } from './modalsEdit.js?v=8';
+import { openCopyEditModal, openWorkEditModal } from './modalsEdit.js?v=9';
 import {
   OWNERS,
   READING_LABELS,
@@ -91,6 +91,8 @@ function renderCopyCard(work, c) {
     c.price_eur !== null && c.price_eur !== undefined ? `${c.price_eur} €` : '',
   ].filter(Boolean);
 
+  const isMainCover = Boolean(c.cover_r2_key && work.display_cover_r2_key === c.cover_r2_key);
+
   return `
     <article class="copy-card" data-copy-card="${c.id}" role="button" tabindex="0">
       ${renderCover(
@@ -106,6 +108,13 @@ function renderCopyCard(work, c) {
         ${c.lent_to ? `<div class="copy-card-meta">Požičané: <strong>${esc(c.lent_to)}</strong></div>` : ''}
         ${c.public_note ? `<div class="copy-card-meta">Verejná pozn.: ${esc(c.public_note)}</div>` : ''}
         ${c.private_note ? `<div class="copy-card-meta">Pozn.: ${esc(c.private_note)}</div>` : ''}
+        ${c.cover_r2_key ? `
+          <div class="copy-card-actions">
+            ${isMainCover
+              ? '<span class="badge badge-main-cover">★ Hlavná obálka</span>'
+              : `<button type="button" class="btn-inline-link" data-set-main-cover="${c.id}">☆ Nastaviť ako hlavnú</button>`}
+          </div>
+        ` : ''}
       </div>
     </article>
   `;
@@ -234,6 +243,22 @@ function renderWorkDetail(work, seriesList, onChanged) {
       await api.updateReading(work.id, reader, { state: next });
       showToast(`${reader}: ${READING_LABELS[next]}`);
       refresh();
+    };
+  });
+
+  box().querySelectorAll('[data-set-main-cover]').forEach((btn) => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const copyId = Number(btn.dataset.setMainCover);
+      btn.disabled = true;
+      try {
+        await api.setWorkCoverFromCopy(work.id, copyId);
+        showToast('Hlavná obálka diela nastavená');
+        await refresh();
+      } catch (err) {
+        showToast(err?.message || 'Nepodarilo sa nastaviť hlavnú obálku');
+        btn.disabled = false;
+      }
     };
   });
 
