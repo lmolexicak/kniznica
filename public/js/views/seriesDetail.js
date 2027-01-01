@@ -1,6 +1,7 @@
-import { api } from '../api.js?v=9';
+import { api } from '../api.js?v=10';
 import { popBackLayer } from '../backStack.js';
-import { openWorkModal } from '../modals.js?v=9';
+import { openWorkModal } from '../modals.js?v=10';
+import { openSeriesAssignModal } from '../seriesAssignModal.js?v=1';
 import {
   bindOwnerSelectors,
   esc,
@@ -157,7 +158,11 @@ export function renderSeriesDetailView({
             </button>
             <button id="series-add-book-btn" class="menu-item" type="button" role="menuitem">
               <span class="menu-item-icon">+</span>
-              <span>Pridať knihu do série</span>
+              <span>Pridať novú knihu</span>
+            </button>
+            <button id="series-assign-works-btn" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-icon">☑</span>
+              <span>Zaradiť existujúce diela</span>
             </button>
             <button id="series-gen-slots-toggle" class="menu-item" type="button" role="menuitem">
               <span class="menu-item-icon">▤</span>
@@ -264,7 +269,16 @@ export function renderSeriesDetailView({
             `;
           }).join('')}
         </div>
-      ` : '<div class="empty-state">Žiadne diely pre tento filter.</div>'}
+      ` : `
+        <div class="empty-state">
+          <div>${works.length === 0 ? 'Žiadne diely v tejto sérii.' : 'Žiadne diely pre tento filter.'}</div>
+          ${works.length === 0 ? `
+            <div style="margin-top:0.7rem;">
+              <button type="button" id="series-empty-assign-btn" class="btn btn-primary btn-sm">+ Zaradiť existujúce diela</button>
+            </div>
+          ` : ''}
+        </div>
+      `}
     `;
 
     document.getElementById('back-to-series').onclick = () => {
@@ -342,6 +356,21 @@ export function renderSeriesDetailView({
         owner_tags: series.owner_tags || '',
       });
     };
+
+    const handleOpenAssignModal = () => {
+      closeMoreMenu();
+      openSeriesAssignModal({
+        series,
+        existingWorks: works,
+        onAssigned: () => {
+          onMutated?.();
+          loadAndRender();
+        },
+      });
+    };
+
+    document.getElementById('series-assign-works-btn').onclick = handleOpenAssignModal;
+    document.getElementById('series-empty-assign-btn')?.addEventListener('click', handleOpenAssignModal);
 
     document.getElementById('series-gen-slots-toggle').onclick = () => {
       closeMoreMenu();

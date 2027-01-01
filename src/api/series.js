@@ -53,7 +53,7 @@ export async function handleListSeries(request, env) {
   const owner = url.searchParams.get('owner');
 
   const [seriesRes, worksRes, copiesRes] = await Promise.all([
-    env.DB.prepare('SELECT * FROM series ORDER BY universe ASC, name ASC').all(),
+    env.DB.prepare('SELECT * FROM series ORDER BY LOWER(name) ASC, id ASC').all(),
     env.DB.prepare(
       `SELECT id, series_id, cover_r2_key
        FROM works
@@ -247,4 +247,37 @@ export async function handleGenerateSlots(id, request, env) {
   }
 
   return json({ created: createdCount, skipped: (to - from + 1) - createdCount });
+}
+
+export async function handleAssignWorks(id, request, env) {
+  const series = await env.DB.prepare('SELECT id FROM series WHERE id = ?').bind(id).first();
+  if (!series) return err('Séria neexistuje.', 404);
+
+  const body = await parseJsonBody(request);
+  const items = body?.items;
+  if (!Array.isArray(items) || !items.length) {
+    return err('Zoznam diel na zaradenie nemôže byť prázdny.');
+  }
+  if (items.length > 200) {
+    return err('Maximálne 200 diel naraz.');
+  }
+
+  const stmts = [];
+  for (const item of items) {
+    const workId = Number(item?.work_id);
+    if (!Number.isInteger(workId) || workId <= 0) {
+      return err('Neplatné ID diela v zozname.');
+    }
+    const seriesOrder =
+      item?.series_order === null || item?.series_order === undefined || item?.series_order === ''
+        ? null
+        : toNullableNumber(item.series_order);
+    stmts.push(
+      env.DB.prepare('UPDATE works SET series_id = ?, series_order = ? WHERE id = ?')
+        .bind(id, seriesOrder, workId)
+    );
+  }
+
+  await env.DB.batch(stmts);
+  return json({ ok: true, updated: items.length });
 }

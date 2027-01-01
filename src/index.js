@@ -15,6 +15,7 @@ import {
   handleUpdateReading,
 } from './api/copies.js';
 import {
+  handleAssignWorks,
   handleCreateSeries,
   handleDeleteSeries,
   handleGenerateSlots,
@@ -80,6 +81,10 @@ export default {
       const seriesSlotsMatch = pathname.match(/^\/api\/series\/(\d+)\/generate-slots$/);
       if (seriesSlotsMatch && method === 'POST') {
         return await handleGenerateSlots(Number(seriesSlotsMatch[1]), request, env);
+      }
+      const seriesAssignMatch = pathname.match(/^\/api\/series\/(\d+)\/assign-works$/);
+      if (seriesAssignMatch && method === 'POST') {
+        return await handleAssignWorks(Number(seriesAssignMatch[1]), request, env);
       }
       const seriesIdMatch = pathname.match(/^\/api\/series\/(\d+)$/);
       if (seriesIdMatch) {

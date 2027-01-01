@@ -1,6 +1,7 @@
-import { api } from '../api.js?v=9';
+import { api } from '../api.js?v=10';
 import { closeIsbnScanner, isIsbnScannerSupported, openIsbnScanner } from '../isbnScanner.js?v=6';
-import { readCopyForm } from '../modalsEdit.js?v=9';
+import { readCopyForm } from '../modalsEdit.js?v=10';
+import { bindSeriesPicker, renderSeriesPicker } from '../seriesPicker.js?v=1';
 import {
   bindOwnerSelectors,
   debounce,
@@ -47,10 +48,7 @@ export async function renderAddImportView(root, state) {
             <div><label>Autor</label><input id="qa-author" name="author" type="text" placeholder="napr. Terry Pratchett" value="${esc(prefillAuthor)}"></div>
             <div>
               <label>Séria</label>
-              <select name="series_id">
-                <option value="">— Bez série —</option>
-                ${series.map((s) => `<option value="${s.id}" ${s.id === prefillSeriesId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-              </select>
+              ${renderSeriesPicker({ name: 'series_id' })}
             </div>
             <div><label>Poradie v sérii</label><input name="series_order" type="number" step="0.5" placeholder="1" value="${esc(prefillOrder)}"></div>
             <div>
@@ -113,6 +111,10 @@ export async function renderAddImportView(root, state) {
   `;
 
   bindOwnerSelectors(root);
+  const seriesPicker = bindSeriesPicker(root, series, {
+    name: 'series_id',
+    initialSeriesId: prefillSeriesId,
+  });
 
   const form = document.getElementById('quick-add-form');
   const dupBox = document.getElementById('dup-warning-box');
@@ -147,6 +149,7 @@ export async function renderAddImportView(root, state) {
 
   function resetQuickAdd() {
     form.reset();
+    seriesPicker?.reset();
     isbnInput.value = '';
     pendingCoverUrl = null;
     lastDupMatches = [];

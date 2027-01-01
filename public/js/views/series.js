@@ -1,4 +1,4 @@
-import { api } from '../api.js?v=9';
+import { api } from '../api.js?v=10';
 import { pushBackLayer } from '../backStack.js';
 import {
   OWNERS,
@@ -11,7 +11,7 @@ import {
   saveSort,
   showToast,
 } from '../utils.js?v=4';
-import { renderSeriesDetailView } from './seriesDetail.js?v=10';
+import { renderSeriesDetailView } from './seriesDetail.js?v=11';
 
 const SERIES_SORT_OPTIONS = [
   { value: 'name', label: 'Názov A–Z' },
@@ -123,21 +123,8 @@ function buildSeriesSections(series, sort) {
     }));
   }
 
-  const groups = new Map();
-  for (const s of series) {
-    const key = String(s.universe || '').trim() || 'Ostatné série';
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(s);
-  }
-  const keys = [...groups.keys()].sort((a, b) => {
-    if (a === 'Ostatné série') return 1;
-    if (b === 'Ostatné série') return -1;
-    return cmpSk(a, b);
-  });
-  return keys.map((key) => ({
-    title: key,
-    items: groups.get(key).sort((a, b) => cmpSk(a.name, b.name)),
-  }));
+  const sorted = [...series].sort((a, b) => cmpSk(a.name, b.name));
+  return [{ title: null, items: sorted }];
 }
 
 export function renderSeriesView(root, state, navigate) {

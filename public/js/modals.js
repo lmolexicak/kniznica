@@ -1,6 +1,6 @@
-import { api } from './api.js?v=9';
+import { api } from './api.js?v=10';
 import { popBackLayer, pushBackLayer } from './backStack.js';
-import { openCopyEditModal, openWorkEditModal } from './modalsEdit.js?v=9';
+import { openCopyEditModal, openWorkEditModal } from './modalsEdit.js?v=10';
 import {
   OWNERS,
   READING_LABELS,

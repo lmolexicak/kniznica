@@ -54,6 +54,8 @@ export const api = {
   deleteSeries: (id) => request(`/api/series/${id}`, { method: 'DELETE' }),
   generateSlots: (id, data) =>
     request(`/api/series/${id}/generate-slots`, { method: 'POST', body: JSON.stringify(data) }),
+  assignWorksToSeries: (id, items) =>
+    request(`/api/series/${id}/assign-works`, { method: 'POST', body: JSON.stringify({ items }) }),
 
   importPreview: (payload) => request('/api/import/preview', { method: 'POST', body: JSON.stringify(payload) }),
   importCommit: (payload) => request('/api/import/commit', { method: 'POST', body: JSON.stringify(payload) }),

@@ -1,8 +1,9 @@
-import { api } from './api.js?v=9';
+import { api } from './api.js?v=10';
 import { popBackLayer, pushBackLayer } from './backStack.js';
 import { isIsbnScannerSupported, openIsbnScanner } from './isbnScanner.js?v=6';
 import { findKnihovnyCandidateIsbns } from './knihovnyLookup.js?v=7';
-import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=9';
+import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=10';
+import { bindSeriesPicker, renderSeriesPicker } from './seriesPicker.js?v=1';
 import {
   STATUS_LABELS,
   bindOwnerSelectors,
@@ -402,10 +403,7 @@ export function openWorkEditModal(work, seriesList, onSaved) {
             <div><label>Autor</label><input name="author" type="text" value="${esc(currentWork.author || '')}"></div>
             <div>
               <label>Séria</label>
-              <select name="series_id">
-                <option value="">— Bez série —</option>
-                ${seriesList.map((s) => `<option value="${s.id}" ${s.id === currentWork.series_id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-              </select>
+              ${renderSeriesPicker({ name: 'series_id' })}
             </div>
             <div><label>Poradie v sérii</label><input name="series_order" type="number" step="0.5" value="${esc(currentWork.series_order ?? '')}"></div>
             <div><label>Označenie dielu</label><input name="series_label" type="text" value="${esc(currentWork.series_label || '')}"></div>
@@ -425,6 +423,10 @@ export function openWorkEditModal(work, seriesList, onSaved) {
     `;
 
     bindOwnerSelectors(subBox());
+    bindSeriesPicker(subBox(), seriesList, {
+      name: 'series_id',
+      initialSeriesId: currentWork.series_id ?? null,
+    });
     document.getElementById('sub-back-btn').onclick = () => closeSubModal(layerId);
     document.getElementById('sub-cancel-btn').onclick = () => closeSubModal(layerId);
 
