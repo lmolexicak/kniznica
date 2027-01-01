@@ -1,7 +1,7 @@
 import { api } from '../api.js?v=10';
 import { popBackLayer } from '../backStack.js';
-import { openWorkModal } from '../modals.js?v=10';
-import { openSeriesAssignModal } from '../seriesAssignModal.js?v=1';
+import { openWorkModal } from '../modals.js?v=11';
+import { openSeriesAssignModal } from '../seriesAssignModal.js?v=2';
 import {
   bindOwnerSelectors,
   esc,

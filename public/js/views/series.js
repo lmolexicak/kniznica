@@ -11,7 +11,7 @@ import {
   saveSort,
   showToast,
 } from '../utils.js?v=4';
-import { renderSeriesDetailView } from './seriesDetail.js?v=11';
+import { renderSeriesDetailView } from './seriesDetail.js?v=12';
 
 const SERIES_SORT_OPTIONS = [
   { value: 'name', label: 'Názov A–Z' },

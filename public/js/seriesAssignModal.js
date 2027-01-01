@@ -1,6 +1,6 @@
 import { api } from './api.js?v=10';
 import { popBackLayer, pushBackLayer } from './backStack.js';
-import { hidePrimaryModalUi, setPrimaryLayer } from './modals.js?v=10';
+import { hidePrimaryModalUi, setPrimaryLayer } from './modals.js?v=11';
 import { esc, formatBookCount, renderCover, showToast } from './utils.js?v=4';
 
 const backdrop = () => document.getElementById('modal-backdrop');

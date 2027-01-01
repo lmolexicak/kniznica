@@ -1,6 +1,7 @@
 import { api } from './api.js?v=10';
 import { popBackLayer, pushBackLayer } from './backStack.js';
-import { openCopyEditModal, openWorkEditModal } from './modalsEdit.js?v=10';
+import { openCopyEditModal, openWorkEditModal } from './modalsEdit.js?v=11';
+import { openCreateSeriesFromWorkModal } from './seriesCreateModal.js?v=1';
 import {
   OWNERS,
   READING_LABELS,
@@ -139,6 +140,10 @@ function renderWorkDetail(work, seriesList, onChanged) {
         <div class="menu-wrap">
           <button id="detail-more-btn" class="icon-btn" type="button" aria-label="Ďalšie akcie">⋮</button>
           <div id="detail-more-menu" class="topbar-menu" role="menu">
+            <button id="detail-create-series-btn" class="menu-item" type="button" role="menuitem">
+              <span class="menu-item-icon">📚</span>
+              <span>Vytvoriť sériu z diela</span>
+            </button>
             <button id="detail-delete-btn" class="menu-item menu-item-danger" type="button" role="menuitem">
               <span class="menu-item-icon">🗑</span>
               <span>Zmazať dielo</span>
@@ -216,6 +221,11 @@ function renderWorkDetail(work, seriesList, onChanged) {
   box().addEventListener('click', (e) => {
     if (!e.target.closest('.menu-wrap')) moreMenu.classList.remove('open');
   });
+
+  document.getElementById('detail-create-series-btn').onclick = () => {
+    moreMenu.classList.remove('open');
+    openCreateSeriesFromWorkModal(work, refresh);
+  };
 
   document.getElementById('detail-delete-btn').onclick = async () => {
     moreMenu.classList.remove('open');

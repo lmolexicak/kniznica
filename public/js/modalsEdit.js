@@ -2,7 +2,7 @@ import { api } from './api.js?v=10';
 import { popBackLayer, pushBackLayer } from './backStack.js';
 import { isIsbnScannerSupported, openIsbnScanner } from './isbnScanner.js?v=6';
 import { findKnihovnyCandidateIsbns } from './knihovnyLookup.js?v=7';
-import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=10';
+import { hidePrimaryModalUi, hideSubModalUi, setPrimaryLayer, setSubLayer } from './modals.js?v=11';
 import { bindSeriesPicker, renderSeriesPicker } from './seriesPicker.js?v=1';
 import {
   STATUS_LABELS,

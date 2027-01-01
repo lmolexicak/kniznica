@@ -1,6 +1,6 @@
 import { api } from '../api.js?v=10';
 import { closeIsbnScanner, isIsbnScannerSupported, openIsbnScanner } from '../isbnScanner.js?v=6';
-import { readCopyForm } from '../modalsEdit.js?v=10';
+import { readCopyForm } from '../modalsEdit.js?v=11';
 import { bindSeriesPicker, renderSeriesPicker } from '../seriesPicker.js?v=1';
 import {
   bindOwnerSelectors,

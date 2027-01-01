@@ -1,5 +1,5 @@
 import { api } from '../api.js?v=10';
-import { openWorkModal } from '../modals.js?v=10';
+import { openWorkModal } from '../modals.js?v=11';
 import {
   OWNERS,
   STATUS_LABELS,
