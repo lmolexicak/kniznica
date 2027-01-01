@@ -1,5 +1,6 @@
-import { api } from '../api.js?v=10';
+import { api } from '../api.js?v=11';
 import { pushBackLayer } from '../backStack.js';
+import { openSeriesReorderModal } from '../seriesReorderModal.js?v=1';
 import {
   OWNERS,
   bindOwnerSelectors,
@@ -11,10 +12,11 @@ import {
   saveSort,
   showToast,
 } from '../utils.js?v=4';
-import { renderSeriesDetailView } from './seriesDetail.js?v=12';
+import { renderSeriesDetailView } from './seriesDetail.js?v=13';
 
 const SERIES_SORT_OPTIONS = [
   { value: 'name', label: 'Názov A–Z' },
+  { value: 'universe', label: 'Podľa univerza / skupiny' },
   { value: 'completion', label: 'Najbližšie k dokončeniu' },
   { value: 'author', label: 'Podľa autora' },
 ];
@@ -22,6 +24,20 @@ const VALID_SERIES_SORTS = SERIES_SORT_OPTIONS.map((o) => o.value);
 const SORT_STORAGE_KEY = 'kniznica_sort_series';
 
 const cmpSk = (a, b) => String(a || '').localeCompare(String(b || ''), 'sk', { sensitivity: 'base' });
+
+function cmpUniverseOrder(a, b) {
+  const aNum = a.universe_order === null || a.universe_order === undefined || a.universe_order === ''
+    ? null
+    : Number(a.universe_order);
+  const bNum = b.universe_order === null || b.universe_order === undefined || b.universe_order === ''
+    ? null
+    : Number(b.universe_order);
+  const aHas = Number.isFinite(aNum);
+  const bHas = Number.isFinite(bNum);
+  if (aHas && bHas && aNum !== bNum) return aNum - bNum;
+  if (aHas !== bHas) return aHas ? -1 : 1;
+  return cmpSk(a.name, b.name);
+}
 
 function normalizeSearch(str) {
   return String(str || '')
@@ -105,6 +121,33 @@ function buildSeriesSections(series, sort) {
     return [{ title: null, items: sorted }];
   }
 
+  if (sort === 'universe') {
+    const groups = new Map();
+    const displayNames = new Map();
+    for (const s of series) {
+      const raw = String(s.universe || '').trim();
+      const normKey = raw ? raw.toLowerCase() : '__none__';
+      if (!groups.has(normKey)) {
+        groups.set(normKey, []);
+        displayNames.set(normKey, raw || 'Bez skupiny');
+      }
+      groups.get(normKey).push(s);
+    }
+    const keys = [...groups.keys()].sort((a, b) => {
+      if (a === '__none__') return 1;
+      if (b === '__none__') return -1;
+      return cmpSk(displayNames.get(a), displayNames.get(b));
+    });
+    return keys.map((key) => {
+      const items = groups.get(key).sort(cmpUniverseOrder);
+      return {
+        title: displayNames.get(key),
+        universeKey: key === '__none__' ? null : key,
+        items,
+      };
+    });
+  }
+
   if (sort === 'author') {
     const groups = new Map();
     for (const s of series) {
@@ -145,8 +188,10 @@ export function renderSeriesView(root, state, navigate) {
     }
   }
 
-  function openDetail(seriesId, editionFilter = null) {
-    savedListScrollY = window.scrollY;
+  function openDetail(seriesId, editionFilter = null, { pushLayer = true } = {}) {
+    if (pushLayer) {
+      savedListScrollY = window.scrollY;
+    }
     selectedSeriesId = seriesId;
     window.scrollTo({ top: 0, behavior: 'instant' });
     renderSeriesDetailView({
@@ -159,12 +204,17 @@ export function renderSeriesView(root, state, navigate) {
       onMutated: () => {
         listDirty = true;
       },
+      onOpenSeries: (nextSeriesId) => {
+        openDetail(nextSeriesId, null, { pushLayer: false });
+      },
       onAddToSeries: (prefill) => {
         state.addPrefill = prefill;
         navigate?.('add');
       },
     });
-    pushBackLayer('series-detail', closeDetailUi);
+    if (pushLayer) {
+      pushBackLayer('series-detail', closeDetailUi);
+    }
   }
 
   function renderSeriesContent() {
@@ -191,14 +241,46 @@ export function renderSeriesView(root, state, navigate) {
       return;
     }
 
-    contentEl.innerHTML = sections.map((sec) => `
-      <section style="margin-bottom:1.15rem;">
-        ${sec.title ? `<div class="list-group-header" style="margin-bottom:0.55rem;"><span class="group-header-label">${esc(sec.title)}</span></div>` : ''}
-        <div class="series-grid">
-          ${sec.items.map(renderSeriesCard).join('')}
-        </div>
-      </section>
-    `).join('');
+    const isSearching = Boolean(searchQuery.trim());
+    const reorderSections = new Map();
+
+    contentEl.innerHTML = sections.map((sec, secIdx) => {
+      const canReorder = sort === 'universe' && Boolean(sec.universeKey) && sec.items.length >= 2 && !isSearching;
+      if (canReorder) reorderSections.set(String(secIdx), sec);
+      return `
+        <section style="margin-bottom:1.15rem;">
+          ${sec.title ? `
+            <div class="list-group-header list-group-header-actions" style="margin-bottom:0.55rem;">
+              <span class="group-header-label">${esc(sec.title)}</span>
+              ${canReorder ? `<button type="button" class="btn btn-sm group-reorder-btn" data-reorder-sec="${secIdx}">⇅ Poradie</button>` : ''}
+            </div>
+          ` : ''}
+          <div class="series-grid">
+            ${sec.items.map(renderSeriesCard).join('')}
+          </div>
+        </section>
+      `;
+    }).join('');
+
+    contentEl.querySelectorAll('[data-reorder-sec]').forEach((btn) => {
+      btn.onclick = () => {
+        const sec = reorderSections.get(btn.dataset.reorderSec);
+        if (!sec) return;
+        openSeriesReorderModal({
+          universeName: sec.title,
+          seriesList: sec.items,
+          onSaved: (orderedPayload) => {
+            const orderMap = new Map(orderedPayload.map((item) => [item.id, item.universe_order]));
+            if (cachedSeries) {
+              cachedSeries = cachedSeries.map((s) => (
+                orderMap.has(s.id) ? { ...s, universe_order: orderMap.get(s.id) } : s
+              ));
+            }
+            renderSeriesContent();
+          },
+        });
+      };
+    });
 
     contentEl.querySelectorAll('[data-chip-series]').forEach((chip) => {
       chip.onclick = (e) => {
@@ -253,6 +335,7 @@ export function renderSeriesView(root, state, navigate) {
         <div class="form-grid">
           <div><label>Názov série *</label><input name="name" type="text" required placeholder="napr. Úžasná Plochozem"></div>
           <div><label>Univerzum / skupina</label><input name="universe" type="text" placeholder="napr. Discworld, DC, Marvel"></div>
+          <div><label>Poradie v skupine</label><input name="universe_order" type="number" step="any" placeholder="napr. 1"></div>
           <div><label>Predvolený autor</label><input name="default_author" type="text" placeholder="napr. Terry Pratchett"></div>
           <div><label>Plánovaný počet dielov</label><input name="total_planned" type="number" min="1" placeholder="napr. 41"></div>
           <div>

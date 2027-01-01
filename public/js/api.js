@@ -52,6 +52,8 @@ export const api = {
   createSeries: (data) => request('/api/series', { method: 'POST', body: JSON.stringify(data) }),
   updateSeries: (id, data) => request(`/api/series/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deleteSeries: (id) => request(`/api/series/${id}`, { method: 'DELETE' }),
+  reorderSeries: (items) =>
+    request('/api/series/reorder', { method: 'PUT', body: JSON.stringify({ items }) }),
   generateSlots: (id, data) =>
     request(`/api/series/${id}/generate-slots`, { method: 'POST', body: JSON.stringify(data) }),
   assignWorksToSeries: (id, items) =>

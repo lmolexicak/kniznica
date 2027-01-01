@@ -21,6 +21,7 @@ import {
   handleGenerateSlots,
   handleGetSeries,
   handleListSeries,
+  handleReorderSeries,
   handleUpdateSeries,
 } from './api/series.js';
 import { handleImportCommit, handleImportPreview } from './api/import.js';
@@ -77,6 +78,9 @@ export default {
       }
       if (pathname === '/api/series' && method === 'POST') {
         return await handleCreateSeries(request, env);
+      }
+      if (pathname === '/api/series/reorder' && method === 'PUT') {
+        return await handleReorderSeries(request, env);
       }
       const seriesSlotsMatch = pathname.match(/^\/api\/series\/(\d+)\/generate-slots$/);
       if (seriesSlotsMatch && method === 'POST') {

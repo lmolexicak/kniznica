@@ -53,7 +53,9 @@ export async function handleListSeries(request, env) {
   const owner = url.searchParams.get('owner');
 
   const [seriesRes, worksRes, copiesRes] = await Promise.all([
-    env.DB.prepare('SELECT * FROM series ORDER BY LOWER(name) ASC, id ASC').all(),
+    env.DB.prepare(
+      'SELECT * FROM series ORDER BY (universe_order IS NULL), universe_order ASC, LOWER(name) ASC, id ASC'
+    ).all(),
     env.DB.prepare(
       `SELECT id, series_id, cover_r2_key
        FROM works
@@ -115,15 +117,26 @@ export async function handleGetSeries(id, env) {
   const series = await env.DB.prepare('SELECT * FROM series WHERE id = ?').bind(id).first();
   if (!series) return err('Séria neexistuje.', 404);
 
-  const worksRes = await env.DB.prepare(
-    `SELECT w.*, ? AS series_name
-     FROM works w
-     WHERE w.series_id = ?
-     ORDER BY (w.series_order IS NULL), w.series_order ASC, w.id ASC`
-  ).bind(series.name, id).all();
+  const [worksRes, universeSeriesRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT w.*, ? AS series_name
+       FROM works w
+       WHERE w.series_id = ?
+       ORDER BY (w.series_order IS NULL), w.series_order ASC, w.id ASC`
+    ).bind(series.name, id).all(),
+    series.universe && String(series.universe).trim()
+      ? env.DB.prepare(
+          `SELECT id, name, universe, universe_order
+           FROM series
+           WHERE universe IS NOT NULL AND LOWER(TRIM(universe)) = LOWER(TRIM(?))
+           ORDER BY (universe_order IS NULL), universe_order ASC, LOWER(name) ASC, id ASC`
+        ).bind(String(series.universe).trim()).all()
+      : Promise.resolve({ results: [] }),
+  ]);
 
   const works = await attachWorkRelations(env.DB, worksRes.results || []);
   const ownedWorks = works.filter((w) => w.has_owned).length;
+  const universeSeries = universeSeriesRes.results || [];
 
   return json({
     series: {
@@ -134,6 +147,7 @@ export async function handleGetSeries(id, env) {
       missing_works: works.length - ownedWorks,
     },
     works,
+    universe_series: universeSeries,
   });
 }
 
@@ -144,11 +158,12 @@ export async function handleCreateSeries(request, env) {
   }
 
   const res = await env.DB.prepare(
-    `INSERT INTO series (name, universe, default_author, total_planned, owner_tags, notes)
-     VALUES (?, ?, ?, ?, ?, ?)`
+    `INSERT INTO series (name, universe, universe_order, default_author, total_planned, owner_tags, notes)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     String(body.name).trim(),
     toNullableText(body.universe),
+    toNullableNumber(body.universe_order),
     toNullableText(body.default_author),
     toNullableNumber(body.total_planned),
     normalizeOwnerTags(body.owner_tags, 'M'),
@@ -171,11 +186,12 @@ export async function handleUpdateSeries(id, request, env) {
 
   await env.DB.prepare(
     `UPDATE series SET
-      name = ?, universe = ?, default_author = ?, total_planned = ?, owner_tags = ?, notes = ?
+      name = ?, universe = ?, universe_order = ?, default_author = ?, total_planned = ?, owner_tags = ?, notes = ?
      WHERE id = ?`
   ).bind(
     name,
     body.universe !== undefined ? toNullableText(body.universe) : existing.universe,
+    body.universe_order !== undefined ? toNullableNumber(body.universe_order) : existing.universe_order,
     body.default_author !== undefined ? toNullableText(body.default_author) : existing.default_author,
     body.total_planned !== undefined ? toNullableNumber(body.total_planned) : existing.total_planned,
     body.owner_tags !== undefined ? normalizeOwnerTags(body.owner_tags, existing.owner_tags) : existing.owner_tags,
@@ -275,6 +291,36 @@ export async function handleAssignWorks(id, request, env) {
     stmts.push(
       env.DB.prepare('UPDATE works SET series_id = ?, series_order = ? WHERE id = ?')
         .bind(id, seriesOrder, workId)
+    );
+  }
+
+  await env.DB.batch(stmts);
+  return json({ ok: true, updated: items.length });
+}
+
+export async function handleReorderSeries(request, env) {
+  const body = await parseJsonBody(request);
+  const items = body?.items;
+  if (!Array.isArray(items) || !items.length) {
+    return err('Zoznam sérií na zoradenie nemôže byť prázdny.');
+  }
+  if (items.length > 300) {
+    return err('Maximálne 300 sérií naraz.');
+  }
+
+  const stmts = [];
+  for (const item of items) {
+    const seriesId = Number(item?.id);
+    if (!Number.isInteger(seriesId) || seriesId <= 0) {
+      return err('Neplatné ID série v zozname.');
+    }
+    const order =
+      item?.universe_order === null || item?.universe_order === undefined || item?.universe_order === ''
+        ? null
+        : toNullableNumber(item.universe_order);
+    stmts.push(
+      env.DB.prepare('UPDATE series SET universe_order = ? WHERE id = ?')
+        .bind(order, seriesId)
     );
   }
 

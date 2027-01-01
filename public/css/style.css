@@ -1932,3 +1932,126 @@ th {
     padding-bottom: 0.85rem;
   }
 }
+
+/* Series Universe Grouping & Reorder Modal */
+.list-group-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.group-reorder-btn {
+  padding: 0.22rem 0.55rem;
+  font-size: 0.74rem;
+  flex-shrink: 0;
+}
+
+.universe-nav-card {
+  padding: 0.65rem 0.8rem;
+}
+.universe-nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+}
+.universe-nav-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.universe-nav-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.reorder-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.5rem 0.55rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.reorder-row.is-dragging {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md, 0 4px 14px rgba(0, 0, 0, 0.12));
+  position: relative;
+  z-index: 2;
+}
+.is-reordering .reorder-row:not(.is-dragging) {
+  opacity: 0.85;
+}
+.reorder-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+}
+.reorder-handle:active {
+  cursor: grabbing;
+  color: var(--accent);
+}
+.reorder-rank {
+  min-width: 1.5rem;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.reorder-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+.reorder-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reorder-meta {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reorder-arrows {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex-shrink: 0;
+}
+.reorder-arrow-btn {
+  width: 28px;
+  height: 28px;
+  font-size: 0.86rem;
+}
+.reorder-arrow-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}

@@ -1,7 +1,8 @@
-import { api } from '../api.js?v=10';
+import { api } from '../api.js?v=11';
 import { popBackLayer } from '../backStack.js';
 import { openWorkModal } from '../modals.js?v=11';
 import { openSeriesAssignModal } from '../seriesAssignModal.js?v=2';
+import { openSeriesReorderModal } from '../seriesReorderModal.js?v=1';
 import {
   bindOwnerSelectors,
   esc,
@@ -88,6 +89,7 @@ export function renderSeriesDetailView({
   initialEditionFilter = null,
   onBack,
   onMutated,
+  onOpenSeries,
   onAddToSeries,
 }) {
   let detailFilter = 'all';
@@ -112,7 +114,7 @@ export function renderSeriesDetailView({
 
   function renderUi() {
     if (state.viewToken !== viewToken || !seriesData) return;
-    const { series, works } = seriesData;
+    const { series, works, universe_series: universeSeries = [] } = seriesData;
     const { chips, editionLangMap } = buildEditionChips(works);
 
     if (
@@ -185,6 +187,7 @@ export function renderSeriesDetailView({
           <div class="form-grid">
             <div><label>Názov série *</label><input name="name" type="text" required value="${esc(series.name || '')}"></div>
             <div><label>Univerzum / skupina</label><input name="universe" type="text" value="${esc(series.universe || '')}" placeholder="napr. Discworld, DC, Marvel"></div>
+            <div><label>Poradie v skupine</label><input name="universe_order" type="number" step="any" value="${esc(series.universe_order ?? '')}" placeholder="napr. 1"></div>
             <div><label>Predvolený autor</label><input name="default_author" type="text" value="${esc(series.default_author || '')}" placeholder="napr. Terry Pratchett"></div>
             <div><label>Plánovaný počet dielov</label><input name="total_planned" type="number" min="1" value="${esc(series.total_planned ?? '')}" placeholder="napr. 41"></div>
             <div>
@@ -213,6 +216,21 @@ export function renderSeriesDetailView({
             <button class="btn btn-primary btn-sm" type="submit">Vygenerovať</button>
           </div>
         </form>
+      ` : ''}
+
+      ${universeSeries.length >= 2 ? `
+        <div class="card universe-nav-card" style="margin-bottom:0.85rem;">
+          <div class="universe-nav-head">
+            <span class="universe-nav-label">${esc(series.universe)} (${universeSeries.length})</span>
+            <button type="button" class="btn btn-sm group-reorder-btn" id="detail-reorder-universe-btn">⇅ Poradie</button>
+          </div>
+          <div class="universe-nav-pills" role="navigation" aria-label="Série v univerze">
+            ${universeSeries.map((u, idx) => {
+              const isCurrent = u.id === series.id;
+              return `<button type="button" class="filter-pill ${isCurrent ? 'active' : ''}" data-universe-series-id="${u.id}" ${isCurrent ? 'aria-current="page"' : ''}>${idx + 1}. ${esc(u.name)}</button>`;
+            }).join('')}
+          </div>
+        </div>
       ` : ''}
 
       <div class="card" style="margin-bottom:0.85rem;">
@@ -401,6 +419,26 @@ export function renderSeriesDetailView({
       showGenSlots = false;
       onMutated?.();
       loadAndRender();
+    });
+
+    document.getElementById('detail-reorder-universe-btn')?.addEventListener('click', () => {
+      openSeriesReorderModal({
+        universeName: series.universe || 'Skupina',
+        seriesList: universeSeries,
+        onSaved: () => {
+          onMutated?.();
+          loadAndRender();
+        },
+      });
+    });
+
+    root.querySelectorAll('[data-universe-series-id]').forEach((btn) => {
+      btn.onclick = () => {
+        const targetId = Number(btn.dataset.universeSeriesId);
+        if (targetId && targetId !== series.id) {
+          onOpenSeries?.(targetId);
+        }
+      };
     });
 
     root.querySelectorAll('[data-ed-type]').forEach((btn) => {
