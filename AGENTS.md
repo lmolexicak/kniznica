@@ -18,6 +18,7 @@ Doména: `kniznica.olexicak.link`.
 4. **Dátový model Dielo → Exempláre:** Nikdy nemiešaj fyzické atribúty (edícia, stav, poloha, cena, vechsl) do tabuľky `works`. Vždy patria do `copies`.
 5. **UI/UX:** Pokojný, minimalistický, čitateľný dizajn (bez reklamného balastu a vizuálneho preťaženia). Mobile-first pre režim „Antikvariát / Čo mi chýba“.
 6. **Jazyk UI:** Slovenčina.
+7. **Nasadenie cez Git:** Po dokončení a overení zmien ich automaticky commitni a pushni do gitu — Cloudflare si ich odtiaľ vezme a nasadí automaticky.
 
 ## Štruktúra repozitára
 - `migrations/0001_init.sql` — D1 databázová schéma

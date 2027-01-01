@@ -995,12 +995,14 @@ label {
   transition: width 0.25s;
 }
 .series-cover-strip {
-  display: flex;
-  gap: 0.35rem;
-  margin-top: 0.5rem;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  width: 75%;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
 }
 .series-cover-strip img {
-  width: 34px;
+  width: 100%;
   aspect-ratio: 2 / 3;
   object-fit: cover;
   border-radius: 4px;
