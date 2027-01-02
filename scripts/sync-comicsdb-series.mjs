@@ -5,8 +5,8 @@
  *
  * Použitie:
  *   node scripts/sync-comicsdb-series.mjs --dry-run --limit=5
- *   node scripts/sync-comicsdb-series.mjs
- *   node scripts/sync-comicsdb-series.mjs --delay=1500 --force
+ *   node scripts/sync-comicsdb-series.mjs --series-id=33 --list-url=https://comicsdb.cz/serie/437/dc-komiksovy-komplet/prehled/7
+ *   node scripts/sync-comicsdb-series.mjs --delay=1200 --force
  */
 
 import { execSync } from 'node:child_process';
@@ -17,17 +17,19 @@ import { buildNormalizedKey } from '../src/utils/normalize.js';
 
 const DB_NAME = 'kniznica-db';
 const R2_BUCKET = 'kniznica-covers';
-const SERIES_ID = 32;
-const LIST_PAGES = [
-  'https://comicsdb.cz/serie/404/nejmocnejsi-hrdinove-marvelu/prehled/7',
-  'https://comicsdb.cz/serie/404/nejmocnejsi-hrdinove-marvelu/prehled/7/2',
-];
+const DEFAULT_SERIES_ID = 32;
+const DEFAULT_LIST_URL = 'https://comicsdb.cz/serie/404/nejmocnejsi-hrdinove-marvelu/prehled/7';
+const MAX_PAGES = 10;
 const MAX_BYTES = 4 * 1024 * 1024;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) KniznicaSync/1.0 (kniznica.olexicak.link)';
 
 const args = process.argv.slice(2);
 const DRY_RUN = args.includes('--dry-run');
 const FORCE = args.includes('--force');
+const seriesArg = args.find((a) => a.startsWith('--series-id='));
+const SERIES_ID = seriesArg ? Number.parseInt(seriesArg.split('=')[1], 10) : DEFAULT_SERIES_ID;
+const listUrlArg = args.find((a) => a.startsWith('--list-url='));
+const BASE_LIST_URL = (listUrlArg ? listUrlArg.slice('--list-url='.length) : DEFAULT_LIST_URL).replace(/\/+$/, '');
 const limitArg = args.find((a) => a.startsWith('--limit='));
 const LIMIT = limitArg ? Number.parseInt(limitArg.split('=')[1], 10) : 0;
 const delayArg = args.find((a) => a.startsWith('--delay='));
@@ -106,14 +108,18 @@ async function fetchText(url, referer = 'https://comicsdb.cz/') {
 
 async function fetchComicsList() {
   const byNumber = new Map();
-  for (const pageUrl of LIST_PAGES) {
+  for (let page = 1; page <= MAX_PAGES; page++) {
+    const pageUrl = page === 1 ? BASE_LIST_URL : `${BASE_LIST_URL}/${page}`;
     const html = await fetchText(pageUrl);
     const re = /href="((?:https?:\/\/comicsdb\.cz)?\/comics\/(\d+)\/[^"]+)"[^>]*>([^<]+)<\/a>/gi;
-    for (const m of html.matchAll(re)) {
+    const matches = [...html.matchAll(re)];
+    if (!matches.length) break;
+
+    for (const m of matches) {
       const href = m[1].startsWith('http') ? m[1] : `https://comicsdb.cz${m[1]}`;
       const comicId = m[2];
       const rawTitle = decodeHtmlEntities(m[3]);
-      const tm = rawTitle.match(/#0*(\d+)\s*:\s*(.+)$/);
+      const tm = rawTitle.match(/^[^:]+?#0*(\d+)\s*:\s*(.+)$/);
       if (!tm) continue;
       const num = Number.parseInt(tm[1], 10);
       const title = tm[2].trim();
@@ -127,7 +133,7 @@ async function fetchComicsList() {
 }
 
 async function findCoverUrlOnDetail(item) {
-  const html = await fetchText(item.href, LIST_PAGES[0]);
+  const html = await fetchText(item.href, BASE_LIST_URL);
   const re = new RegExp(`(?:src|href)="([^"]*\\/pics\\/${item.comicId}\\/[^"]+)"`, 'gi');
   const urls = [...new Set([...html.matchAll(re)].map((m) => m[1]))]
     .map((u) => (u.startsWith('http') ? u : `https://comicsdb.cz${u.startsWith('/') ? '' : '/'}${u}`));
@@ -164,8 +170,8 @@ function loadSeriesWorks() {
 }
 
 async function main() {
-  const workDir = mkdtempSync(join(tmpdir(), 'kniznica-nhm-'));
-  console.log(`Načítavam zoznam NHM z comicsdb.cz${DRY_RUN ? ' [DRY-RUN]' : ''}…`);
+  const workDir = mkdtempSync(join(tmpdir(), 'kniznica-comicsdb-'));
+  console.log(`Načítavam zoznam série #${SERIES_ID} z comicsdb.cz${DRY_RUN ? ' [DRY-RUN]' : ''}…`);
   const comicsMap = await fetchComicsList();
   console.log(`Načítaných ${comicsMap.size} položiek z comicsdb.cz.`);
 
@@ -235,6 +241,9 @@ async function main() {
             '--remote',
           ]);
 
+          const copyWhere = w.cover_r2_key
+            ? `work_id = ${Number(w.id)} AND (cover_r2_key IS NULL OR cover_r2_key = ${sqlLiteral(w.cover_r2_key)})`
+            : `work_id = ${Number(w.id)} AND cover_r2_key IS NULL`;
           const updateSql = `UPDATE works
             SET title = ${sqlLiteral(item.title)},
                 normalized_key = ${sqlLiteral(normKey)},
@@ -244,7 +253,7 @@ async function main() {
             UPDATE copies
             SET cover_r2_key = ${sqlLiteral(key)},
                 updated_at = datetime('now')
-            WHERE work_id = ${Number(w.id)} AND cover_r2_key IS NULL`;
+            WHERE ${copyWhere}`;
           runD1Sql(updateSql);
 
           console.log(`${prefix} -> OK "${item.title}" | ${key} (${img.buf.byteLength} B)`);
