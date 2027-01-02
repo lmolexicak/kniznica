@@ -240,7 +240,11 @@ async function main() {
                 normalized_key = ${sqlLiteral(normKey)},
                 cover_r2_key = ${sqlLiteral(key)},
                 notes = ${sqlLiteral(newNotes)}
-            WHERE id = ${Number(w.id)}`;
+            WHERE id = ${Number(w.id)};
+            UPDATE copies
+            SET cover_r2_key = ${sqlLiteral(key)},
+                updated_at = datetime('now')
+            WHERE work_id = ${Number(w.id)} AND cover_r2_key IS NULL`;
           runD1Sql(updateSql);
 
           console.log(`${prefix} -> OK "${item.title}" | ${key} (${img.buf.byteLength} B)`);
