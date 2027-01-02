@@ -1947,14 +1947,29 @@ th {
 }
 
 .universe-nav-card {
-  padding: 0.65rem 0.8rem;
+  padding: 0.45rem 0.7rem;
 }
 .universe-nav-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 0.45rem;
+  gap: 0.4rem;
+}
+.universe-nav-head.is-open {
+  margin-bottom: 0.5rem;
+}
+.universe-nav-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0.15rem 0;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
 }
 .universe-nav-label {
   font-size: 0.76rem;
@@ -1962,11 +1977,43 @@ th {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.universe-nav-pos {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.universe-nav-caret {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.universe-nav-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+.universe-step-btn {
+  width: 28px;
+  height: 28px;
+  font-size: 1rem;
+  line-height: 1;
+}
+.universe-step-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
 }
 .universe-nav-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
 }
 
 .reorder-row {

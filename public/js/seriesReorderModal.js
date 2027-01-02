@@ -76,52 +76,62 @@ export function openSeriesReorderModal({ universeName, seriesList = [], onSaved 
         </div>
       `;
     }).join('');
+  }
 
-    listEl.querySelectorAll('.reorder-row').forEach((row) => {
-      const upBtn = row.querySelector('[data-move="up"]');
-      const downBtn = row.querySelector('[data-move="down"]');
-      const handle = row.querySelector('.reorder-handle');
+  function bindListInteractions(listEl) {
+    listEl.addEventListener('click', (e) => {
+      const arrowBtn = e.target.closest('[data-move]');
+      if (!arrowBtn) return;
+      const row = arrowBtn.closest('.reorder-row');
+      if (!row) return;
+      const idx = Number(row.dataset.index);
+      if (arrowBtn.dataset.move === 'up') moveItem(idx, idx - 1);
+      if (arrowBtn.dataset.move === 'down') moveItem(idx, idx + 1);
+    });
 
-      upBtn?.addEventListener('click', () => {
-        const idx = Number(row.dataset.index);
-        moveItem(idx, idx - 1);
-      });
-      downBtn?.addEventListener('click', () => {
-        const idx = Number(row.dataset.index);
-        moveItem(idx, idx + 1);
-      });
+    // Pointer capture na listEl (nie na handle/row), lebo insertBefore pri posune hore
+    // dočasne odpojí row z DOM a zrušilo by pointer capture na row/handle.
+    listEl.addEventListener('pointerdown', (e) => {
+      const handle = e.target.closest('.reorder-handle');
+      if (!handle) return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const row = handle.closest('.reorder-row');
+      if (!row) return;
 
-      handle?.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 && e.pointerType === 'mouse') return;
-        e.preventDefault();
-        handle.setPointerCapture?.(e.pointerId);
-        row.classList.add('is-dragging');
-        listEl.classList.add('is-reordering');
-        dragState = {
-          pointerId: e.pointerId,
-          row,
-          handle,
-        };
-      });
+      e.preventDefault();
+      try {
+        listEl.setPointerCapture?.(e.pointerId);
+      } catch {
+        // ignore
+      }
+      row.classList.add('is-dragging');
+      listEl.classList.add('is-reordering');
+      dragState = {
+        pointerId: e.pointerId,
+        row,
+      };
+    });
 
-      handle?.addEventListener('pointermove', (e) => {
-        if (!dragState || dragState.pointerId !== e.pointerId || dragState.row !== row) return;
-        e.preventDefault();
+    listEl.addEventListener('pointermove', (e) => {
+      if (!dragState || dragState.pointerId !== e.pointerId) return;
+      e.preventDefault();
 
-        // Jemný auto-scroll pri okraji kontajnera
-        const listRect = listEl.getBoundingClientRect();
-        const edge = 36;
-        if (e.clientY < listRect.top + edge) {
-          listEl.scrollTop -= 10;
-        } else if (e.clientY > listRect.bottom - edge) {
-          listEl.scrollTop += 10;
-        }
+      const { row } = dragState;
+      const listRect = listEl.getBoundingClientRect();
+      const edge = 40;
+      if (e.clientY < listRect.top + edge) {
+        listEl.scrollTop -= 12;
+      } else if (e.clientY > listRect.bottom - edge) {
+        listEl.scrollTop += 12;
+      }
 
+      // Opakovaný posun, aby rýchly pohyb myšou/prstom plynulo preskočil aj viac riadkov
+      let movedAny = false;
+      for (let guard = 0; guard < items.length; guard++) {
         const rows = [...listEl.querySelectorAll('.reorder-row')];
         const currentIdx = rows.indexOf(row);
-        if (currentIdx === -1) return;
+        if (currentIdx === -1) break;
 
-        // Kontrola posunu hore
         if (currentIdx > 0) {
           const prevRow = rows[currentIdx - 1];
           const prevRect = prevRow.getBoundingClientRect();
@@ -129,12 +139,11 @@ export function openSeriesReorderModal({ universeName, seriesList = [], onSaved 
             listEl.insertBefore(row, prevRow);
             const [moved] = items.splice(currentIdx, 1);
             items.splice(currentIdx - 1, 0, moved);
-            updateRowMeta(listEl);
-            return;
+            movedAny = true;
+            continue;
           }
         }
 
-        // Kontrola posunu dole
         if (currentIdx < rows.length - 1) {
           const nextRow = rows[currentIdx + 1];
           const nextRect = nextRow.getBoundingClientRect();
@@ -142,26 +151,35 @@ export function openSeriesReorderModal({ universeName, seriesList = [], onSaved 
             listEl.insertBefore(nextRow, row);
             const [moved] = items.splice(currentIdx, 1);
             items.splice(currentIdx + 1, 0, moved);
-            updateRowMeta(listEl);
+            movedAny = true;
+            continue;
           }
         }
-      });
 
-      const endDrag = (e) => {
-        if (!dragState || dragState.pointerId !== e.pointerId || dragState.row !== row) return;
-        row.classList.remove('is-dragging');
-        listEl.classList.remove('is-reordering');
-        try {
-          handle.releasePointerCapture?.(e.pointerId);
-        } catch {
-          // ignore
-        }
-        dragState = null;
-      };
+        break;
+      }
 
-      handle?.addEventListener('pointerup', endDrag);
-      handle?.addEventListener('pointercancel', endDrag);
+      if (movedAny) {
+        updateRowMeta(listEl);
+      }
     });
+
+    const endDrag = (e) => {
+      if (!dragState || dragState.pointerId !== e.pointerId) return;
+      dragState.row.classList.remove('is-dragging');
+      listEl.classList.remove('is-reordering');
+      try {
+        if (listEl.hasPointerCapture?.(e.pointerId)) {
+          listEl.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // ignore
+      }
+      dragState = null;
+    };
+
+    listEl.addEventListener('pointerup', endDrag);
+    listEl.addEventListener('pointercancel', endDrag);
   }
 
   modalBox.classList.add('modal-box-assign');
@@ -186,6 +204,8 @@ export function openSeriesReorderModal({ universeName, seriesList = [], onSaved 
     </div>
   `;
 
+  const listEl = document.getElementById('reorder-series-list');
+  bindListInteractions(listEl);
   renderRows();
 
   document.getElementById('reorder-close-btn').onclick = closeModal;

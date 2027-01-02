@@ -1,6 +1,6 @@
 import { api } from '../api.js?v=11';
 import { pushBackLayer } from '../backStack.js';
-import { openSeriesReorderModal } from '../seriesReorderModal.js?v=1';
+import { openSeriesReorderModal } from '../seriesReorderModal.js?v=2';
 import {
   OWNERS,
   bindOwnerSelectors,
@@ -12,7 +12,7 @@ import {
   saveSort,
   showToast,
 } from '../utils.js?v=4';
-import { renderSeriesDetailView } from './seriesDetail.js?v=13';
+import { renderSeriesDetailView } from './seriesDetail.js?v=14';
 
 const SERIES_SORT_OPTIONS = [
   { value: 'name', label: 'Názov A–Z' },

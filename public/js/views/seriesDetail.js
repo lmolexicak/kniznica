@@ -2,7 +2,7 @@ import { api } from '../api.js?v=11';
 import { popBackLayer } from '../backStack.js';
 import { openWorkModal } from '../modals.js?v=11';
 import { openSeriesAssignModal } from '../seriesAssignModal.js?v=2';
-import { openSeriesReorderModal } from '../seriesReorderModal.js?v=1';
+import { openSeriesReorderModal } from '../seriesReorderModal.js?v=2';
 import {
   bindOwnerSelectors,
   esc,
@@ -99,6 +99,7 @@ export function renderSeriesDetailView({
   let seriesData = null;
   let showEditSeries = false;
   let showGenSlots = false;
+  let showUniverseList = false;
   let loadSeq = 0;
 
   async function loadAndRender() {
@@ -142,6 +143,12 @@ export function renderSeriesDetailView({
       : workStates;
 
     const subtitle = [series.universe, series.default_author].filter(Boolean).join(' · ');
+    const currentUniverseIdx = universeSeries.findIndex((u) => u.id === series.id);
+    const prevUniverseSeries = currentUniverseIdx > 0 ? universeSeries[currentUniverseIdx - 1] : null;
+    const nextUniverseSeries =
+      currentUniverseIdx >= 0 && currentUniverseIdx < universeSeries.length - 1
+        ? universeSeries[currentUniverseIdx + 1]
+        : null;
 
     root.innerHTML = `
       <div class="series-detail-header">
@@ -220,16 +227,26 @@ export function renderSeriesDetailView({
 
       ${universeSeries.length >= 2 ? `
         <div class="card universe-nav-card" style="margin-bottom:0.85rem;">
-          <div class="universe-nav-head">
-            <span class="universe-nav-label">${esc(series.universe)} (${universeSeries.length})</span>
-            <button type="button" class="btn btn-sm group-reorder-btn" id="detail-reorder-universe-btn">⇅ Poradie</button>
+          <div class="universe-nav-head ${showUniverseList ? 'is-open' : ''}">
+            <button type="button" class="universe-nav-toggle" id="detail-universe-toggle" aria-expanded="${showUniverseList ? 'true' : 'false'}">
+              <span class="universe-nav-label">${esc(series.universe)}</span>
+              <span class="universe-nav-pos">${currentUniverseIdx >= 0 ? `${currentUniverseIdx + 1}/${universeSeries.length}` : universeSeries.length}</span>
+              <span class="universe-nav-caret" aria-hidden="true">${showUniverseList ? '▴' : '▾'}</span>
+            </button>
+            <div class="universe-nav-actions">
+              <button type="button" class="icon-btn universe-step-btn" id="detail-universe-prev" aria-label="Predchádzajúca séria v univerze" title="${prevUniverseSeries ? esc(prevUniverseSeries.name) : ''}" ${prevUniverseSeries ? '' : 'disabled'}>‹</button>
+              <button type="button" class="icon-btn universe-step-btn" id="detail-universe-next" aria-label="Ďalšia séria v univerze" title="${nextUniverseSeries ? esc(nextUniverseSeries.name) : ''}" ${nextUniverseSeries ? '' : 'disabled'}>›</button>
+              <button type="button" class="btn btn-sm group-reorder-btn" id="detail-reorder-universe-btn" title="Zmeniť poradie sérií v skupine">⇅</button>
+            </div>
           </div>
-          <div class="universe-nav-pills" role="navigation" aria-label="Série v univerze">
-            ${universeSeries.map((u, idx) => {
-              const isCurrent = u.id === series.id;
-              return `<button type="button" class="filter-pill ${isCurrent ? 'active' : ''}" data-universe-series-id="${u.id}" ${isCurrent ? 'aria-current="page"' : ''}>${idx + 1}. ${esc(u.name)}</button>`;
-            }).join('')}
-          </div>
+          ${showUniverseList ? `
+            <div class="universe-nav-pills" role="navigation" aria-label="Série v univerze">
+              ${universeSeries.map((u, idx) => {
+                const isCurrent = u.id === series.id;
+                return `<button type="button" class="filter-pill ${isCurrent ? 'active' : ''}" data-universe-series-id="${u.id}" ${isCurrent ? 'aria-current="page"' : ''}>${idx + 1}. ${esc(u.name)}</button>`;
+              }).join('')}
+            </div>
+          ` : ''}
         </div>
       ` : ''}
 
@@ -419,6 +436,19 @@ export function renderSeriesDetailView({
       showGenSlots = false;
       onMutated?.();
       loadAndRender();
+    });
+
+    document.getElementById('detail-universe-toggle')?.addEventListener('click', () => {
+      showUniverseList = !showUniverseList;
+      renderUi();
+    });
+
+    document.getElementById('detail-universe-prev')?.addEventListener('click', () => {
+      if (prevUniverseSeries) onOpenSeries?.(prevUniverseSeries.id);
+    });
+
+    document.getElementById('detail-universe-next')?.addEventListener('click', () => {
+      if (nextUniverseSeries) onOpenSeries?.(nextUniverseSeries.id);
     });
 
     document.getElementById('detail-reorder-universe-btn')?.addEventListener('click', () => {
